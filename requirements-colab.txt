@@ -1,0 +1,13 @@
+# ==============================================================================
+# Google Colab 轻量增量依赖（Colab 默认已预装 PyTorch CUDA / NumPy / OpenCV）
+# 在 colab_train_runner.ipynb 中通过 !pip install -q -r requirements-colab.txt 安装
+# ==============================================================================
+
+PyYAML>=6.0.1
+scikit-learn>=1.4.0
+matplotlib>=3.8.0
+tqdm>=4.66.0
+
+# 远程实验监控看板（支持 W&B 或 SwanLab，二选一即可）
+wandb>=0.17.0
+swanlab>=0.3.20

@@ -1,0 +1,80 @@
+# ==============================================================================
+# V1 固定判定窗 4 分类训练与评估配置文件
+# 同一份配置同时用于本地小规模调试与 Google Colab GPU 云端训练
+# ==============================================================================
+
+experiment_name: "musedash-v1-baseline"
+seed: 42
+
+data:
+  # 本地或 Colab 解压后的数据集目录（需包含 train/ 与 val/ 子目录）
+  train_dir: "data/dataset/train"
+  val_dir: "data/dataset/val"
+  # 输入模型的统一缩放尺寸（64x64 足够清晰且推理极快）
+  image_size: 64
+  # V1 固定 4 分类映射，请勿更改顺序
+  class_names:
+    - "empty"
+    - "hit"
+    - "gear"
+    - "hold"
+  batch_size: 64
+  num_workers: 2
+  # 应对 empty 远多于音符的类别不平衡：按反频率自动计算 CrossEntropyLoss 权重
+  use_class_weights: true
+  # 权重平滑指数：1.0 为严格反比，0.5 为平方根平滑（推荐从 0.5 或 1.0 开始实验）
+  class_weight_power: 0.5
+
+augmentations:
+  enable: true
+  # 强色彩与亮度抖动：核心用于模拟 Muse Dash Fever 变色与高光干扰
+  color_jitter:
+    brightness: 0.35
+    contrast: 0.35
+    saturation: 0.45
+    hue: 0.12
+  # 轻微平移与缩放：模拟不同歌曲/微偏 ROI 下的位置抖动
+  random_affine:
+    degrees: 0.0
+    translate_x: 0.08
+    translate_y: 0.08
+    scale_min: 0.94
+    scale_max: 1.06
+  # 小概率随机擦除：模拟特效遮挡
+  random_erasing_p: 0.05
+
+model:
+  # 可选：simple_cnn（零基础手搓轻量 CNN，默认）| resnet18 | mobilenet_v3_small
+  arch: "simple_cnn"
+  pretrained: false
+  base_channels: 32
+  dropout: 0.25
+
+train:
+  epochs: 30
+  lr: 0.001
+  weight_decay: 0.0001
+  optimizer: "adamw"
+  scheduler: "cosine"
+  # GPU 上自动启用 AMP 自动混合精度加速；CPU 上自动降级关闭
+  use_amp: true
+  grad_clip_norm: 1.0
+  # 每隔多少 Epoch 额外存一次 periodic checkpoint（last.pth 与 best.pth 每轮都会更新）
+  save_every_epochs: 5
+  # 验证集错例导出上限（用于赛后人工复盘模型错在哪里）
+  max_misclassified_to_save: 24
+
+checkpoint:
+  output_dir: "checkpoints/v1_baseline"
+  # 以宏平均 F1（macro_f1）选最佳模型，避免类别不平衡下总准确率虚高
+  monitor_metric: "val_macro_f1"
+  resume_path: ""
+
+logging:
+  # 可选：none（纯本地日志）| wandb | swanlab
+  # 未登录或断网时自动优雅降级为本地日志，绝不中断训练
+  backend: "none"
+  project: "musedash-cv-journey"
+  entity: ""
+  run_name: ""
+  log_every_steps: 10

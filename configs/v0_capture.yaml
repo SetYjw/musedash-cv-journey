@@ -1,0 +1,52 @@
+# ==============================================================================
+# V0 / V1 本地采集、ROI 判定窗与实机控制配置文件
+# 修改建议：不要手算像素坐标，请运行 `python scripts/01_calibrate_roi.py` 交互式标定并自动写回
+# ==============================================================================
+
+window:
+  # Muse Dash 游戏窗口标题关键字（不区分大小写，用于匹配 1280x720 窗口）
+  title_keyword: "MuseDash"
+  expected_width: 1280
+  expected_height: 720
+  # 截屏后端：默认 mss（最稳定，零编译依赖）；备选说明见 src/io/screen_capture.py
+  backend: "mss"
+  target_fps: 60
+
+roi:
+  # V1 固定正方形判定窗边长（像素），推荐 64 或 96
+  size: 96
+  # 上轨判定窗（相对于 1280x720 游戏客户区左上角的像素坐标）
+  upper:
+    x: 320
+    y: 200
+    width: 96
+    height: 96
+  # 下轨判定窗（相对于 1280x720 游戏客户区左上角的像素坐标）
+  lower:
+    x: 320
+    y: 430
+    width: 96
+    height: 96
+
+input:
+  # 请确保与 Muse Dash 游戏内键位设置一致（默认 F 打上轨 / J 打下轨）
+  upper_key: "f"
+  lower_key: "j"
+  # 全局一键急停热键（按下立即松开所有按键并退出 run_ai.py）
+  emergency_stop_key: "f12"
+  # 单次点按按下保持时长（毫秒）
+  tap_duration_ms: 28
+
+controller:
+  # 低于此置信度的非 empty 预测视为噪声，避免误触
+  confidence_threshold: 0.65
+  # 同一轨道两次普通击打（hit）之间的最小防抖冷却时间（毫秒）
+  hit_cooldown_ms: 110
+  # 检测到齿轮（gear）触发另一条轨道躲避后的冷却时间（毫秒）
+  gear_avoid_cooldown_ms: 180
+  # 长按（hold）状态松手前的宽容帧数（防止偶发单帧误判为 empty 提前松手）
+  hold_release_grace_frames: 2
+  # 连续多少帧预测为同一有效音符才触发动作（1=最低延迟，2=更抗抖动）
+  consecutive_confirm_frames: 1
+  # 齿轮躲避策略：当某条轨道出现 gear 时，自动触发另一条轨道躲避（true）
+  dodge_gear_by_opposite_lane: true

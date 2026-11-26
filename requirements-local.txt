@@ -1,0 +1,34 @@
+# ==============================================================================
+# Windows 本地环境依赖（RTX 4080 Laptop：数据采集、小规模调试、本地低延迟推理）
+# ==============================================================================
+# 【重要】PyTorch CUDA 版请先单独通过官方命令安装（不要直接 pip install torch，
+#        否则默认会装成 CPU 版！）。例如 CUDA 12.4：
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+# 详细分步安装与验证指引见：docs/00_START_HERE.md
+# ==============================================================================
+
+# 数值计算与视觉基础
+numpy>=1.26.0
+opencv-python>=4.9.0
+Pillow>=10.0.0
+
+# 配置解析、评估指标与绘图
+PyYAML>=6.0.1
+scikit-learn>=1.4.0
+matplotlib>=3.8.0
+tqdm>=4.66.0
+
+# Windows 局部窗口截屏与窗口句柄查找
+mss>=9.0.1
+pywin32>=306; sys_platform == "win32"
+
+# Windows 全局急停热键监听（按键注入默认直接调用 ctypes SendInput，零额外驱动依赖）
+pynput>=1.7.7
+
+# 可选：实验看板（按需二选一或都装，离线也能运行）
+wandb>=0.17.0
+swanlab>=0.3.20
+
+# 本地运行 Notebook 与测试
+jupyter>=1.0.0
+pytest>=8.0.0

@@ -1,0 +1,46 @@
+# Python 缓存与虚拟环境
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Jupyter 临时检查点
+.ipynb_checkpoints/
+
+# 密钥与本地环境变量（严禁提交 API Key！）
+.env
+.env.*
+*.key
+
+# 数据集、原始录屏与标注切片（大文件走 Google Drive，不进 Git）
+data/
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.zip
+*.tar.gz
+
+# 模型权重、训练产出与日志看板缓存
+checkpoints/
+outputs/
+runs/
+wandb/
+swanlog/
+*.pth
+*.pt
+*.onnx
+
+# IDE 与操作系统杂项
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
