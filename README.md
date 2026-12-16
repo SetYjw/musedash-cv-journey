@@ -16,6 +16,7 @@
 | **第 0 天**：刚克隆仓库，不知从哪开始、还没装 CUDA PyTorch | [docs/00_START_HERE.md](docs/00_START_HERE.md) |
 | **第 1–4 周**：按周学习 PyTorch 地基并逐步填完 `# TODO(Learner)` | [docs/01_LEARNING_ROADMAP.md](docs/01_LEARNING_ROADMAP.md) |
 | **准备上云训练**：学习本地 VS Code + GitHub + Colab GPU + W&B/SwanLab 异步流 | [docs/02_COLAB_REMOTE_WORKFLOW.md](docs/02_COLAB_REMOTE_WORKFLOW.md) |
+| **Git 不熟 / 想同时开多个实验**：提交、分支、工作树、后悔药，以及实验分支怎么交给 Colab 训练 | [docs/06_GIT_AND_WORKTREE_GUIDE.md](docs/06_GIT_AND_WORKTREE_GUIDE.md) |
 | **准备采集 Muse Dash 数据**：游戏设置、ROI 标定、录屏抽帧、极速打标、打包 | [docs/03_V0_DATA_COLLECTION_GUIDE.md](docs/03_V0_DATA_COLLECTION_GUIDE.md) |
 | **模型炼丹与实机排错**：看懂 Loss 曲线、混淆矩阵、用 `--dry-run` 诊断视觉与延迟 | [docs/04_DEBUG_AND_ITERATION.md](docs/04_DEBUG_AND_ITERATION.md) |
 | **随时查“为什么这样写”**：10 个 PyTorch 核心直觉速查 + 项目代码数据流地图 | [docs/05_PYTORCH_CONCEPT_MAP.md](docs/05_PYTORCH_CONCEPT_MAP.md) |
@@ -49,7 +50,7 @@
 
 | 目录 / 文件 | 角色 | 说明 |
 | :--- | :--- | :--- |
-| `docs/` | **新手必读** | 5 份手把手中文实战手册（从环境安装到模型排错） |
+| `docs/` | **新手必读** | 6 份手把手中文实战手册（从环境安装、Git 协作到模型排错） |
 | `configs/` | 基础设施 | `v0_capture.yaml`（ROI 与按键）与 `v1_train.yaml`（训练与增强超参） |
 | `labs/` | **教学脚手架** | 第 1–2 周 3 个递进式 PyTorch Colab 实验 Notebook（带自测断言） |
 | `notebooks/` | 基础设施 | `colab_train_runner.ipynb` 标准云端训练启动器 |

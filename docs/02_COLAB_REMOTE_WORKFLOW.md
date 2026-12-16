@@ -2,6 +2,8 @@
 
 这份手册带你演练工业界最标准的**“本地写代码 + Git 同步 + 云端 GPU 异步训练 + 在线看板监控”**流程。
 
+> Git 还不熟？先看 [06_GIT_AND_WORKTREE_GUIDE.md](06_GIT_AND_WORKTREE_GUIDE.md)：提交、分支、工作树，以及怎样让 Colab 训练指定的实验分支。
+
 > **重要纪律**：本项目**禁止**配置 Colab SSH 内网穿透（极易触发 Google 风控封号/强制断连）。规范的“VS Code 改代码 → `git push` → Colab `!git pull`”既安全又自带完整版本历史，每一组实验参数都有迹可循。
 
 ---
