@@ -30,7 +30,7 @@ def main() -> int:
         with server:
             url = f"http://{args.host}:{server.server_address[1]}/"
             print(f"已启动管线可视化工具，请访问 {url}", flush=True)
-            print("网页中按 / 打开速搜，终端中按 Ctrl+C 停止服务。", flush=True)
+            print("网页中按 R 同步进度，终端中按 Ctrl+C 停止服务。", flush=True)
             if not args.no_browser:
                 Thread(target=webbrowser.open, args=(url,), daemon=True).start()
             server.serve_forever()

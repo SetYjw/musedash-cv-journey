@@ -8,7 +8,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from .catalog import DATASET, LAB01, LAB02, LAB03, LIVE, MODEL, TRAINER, TRANSFORMS, get_catalog
+from .course import DATASET, LAB01, LAB02, LAB03, LIVE, MODEL, TRAINER, TRANSFORMS, TASKS
 
 _DEFAULT_NOTES = {
     "completed": "已找到实现。",
@@ -63,7 +63,9 @@ def _read_notebook(path: Path) -> tuple[list[ast.Module], list[str]]:
             errors.append(f"第 {number} 个代码单元的 source 格式无效")
             continue
         try:
-            trees.append(ast.parse(source, filename=f"{path}#cell-{number}"))
+            tree = ast.parse(source, filename=f"{path}#cell-{number}")
+            tree.cell = number
+            trees.append(tree)
         except SyntaxError as exc:
             errors.append(f"第 {number} 个代码单元第 {exc.lineno} 行有语法错误")
     return trees, errors
@@ -127,19 +129,31 @@ def _symbol(tree: ast.Module, path: str) -> ast.AST | None:
     return definition
 
 
-def _has_stub(nodes: Iterable[ast.AST]) -> bool:
-    for root in nodes:
-        for node in ast.walk(root):
-            if not isinstance(node, ast.Raise):
+def _is_stub(node):
+    if not isinstance(node, ast.Raise):
+        return False
+    exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+    return (isinstance(exc, ast.Name) and exc.id == "NotImplementedError" or
+            isinstance(exc, ast.Attribute) and exc.attr == "NotImplementedError")
+
+
+def prune_unreachable(tree):
+    """只裁掉同一语句列表内的尾部，分支中的 return 不会截断外层。"""
+    lines = []
+    for node in ast.walk(tree):
+        for _, block in ast.iter_fields(node):
+            if not isinstance(block, list):
                 continue
-            exc = node.exc
-            if isinstance(exc, ast.Call):
-                exc = exc.func
-            if isinstance(exc, ast.Name) and exc.id == "NotImplementedError":
-                return True
-            if isinstance(exc, ast.Attribute) and exc.attr == "NotImplementedError":
-                return True
-    return False
+            for i, stmt in enumerate(block):
+                if isinstance(stmt, (ast.Return, ast.Raise)):
+                    lines.extend(n.lineno for dead in block[i + 1:] for n in ast.walk(dead) if _is_stub(n))
+                    del block[i + 1:]
+                    break
+    return lines
+
+
+def _has_stub(nodes):
+    return any(_is_stub(n) for root in nodes for n in ast.walk(root))
 
 
 def _is_placeholder_stmt(statement: ast.stmt) -> bool:
@@ -343,17 +357,29 @@ _NOTEBOOK_TARGETS = {
 def scan_progress(project_root: Path | str) -> dict[str, Any]:
     """扫描教学任务。总体分母只计入需要学习者完成的节点。"""
     root = Path(project_root)
-    catalog = get_catalog()
-    node_status = {
-        node["id"]: _entry("ready" if node["stage_id"] == LIVE else "upcoming")
-        for node in catalog["nodes"]
-    }
+    residuals = []
+    node_status = {task: _entry("ready" if stage == LIVE else "upcoming")
+                   for stage, tasks in TASKS.items() for task in tasks}
+
+    def prune(node, task, cell=None):
+        if node:
+            for line in prune_unreachable(node):
+                residuals.append(dict(task_id=task, file=relative, cell=cell, line=line))
 
     for relative, scan in _NOTEBOOK_TARGETS.items():
         try:
             trees, errors = _read_notebook(root / relative)
-        except (OSError, UnicodeError, ValueError) as exc:
-            trees, errors = [], [f"无法读取 Notebook：{exc}"]
+        except (OSError, UnicodeError, ValueError):
+            trees, errors = [], ["无法读取 Notebook"]
+        symbols = {LAB01: {"preprocess_batch": "preprocess_batch"},
+                   LAB02: {"SimpleMLP": "simple_mlp", "train_one_epoch": "train_loop", "evaluate": "eval_loop"},
+                   LAB03: {"MiniCIFARCNN.__init__": "conv_stage1", "MiniCIFARCNN.forward": "linear_head"}}
+        for symbol, task in symbols[relative].items():
+            for tree in reversed(trees):
+                node = _symbol(tree, symbol)
+                if node:
+                    prune(node, task, tree.cell)
+                    break
         statuses = scan(trees)
         if errors:
             for entry in statuses.values():
@@ -364,26 +390,23 @@ def scan_progress(project_root: Path | str) -> dict[str, Any]:
     for relative, targets in _SOURCE_TARGETS.items():
         try:
             tree = ast.parse((root / relative).read_text(encoding="utf-8-sig"), filename=relative)
-        except (OSError, UnicodeError, SyntaxError, ValueError) as exc:
+        except (OSError, UnicodeError, SyntaxError, ValueError):
             node_status.update({
-                node_id: _entry("upcoming", f"暂时无法扫描 {relative}：{exc}")
+                node_id: _entry("upcoming", f"暂时无法扫描 {relative}")
                 for node_id in targets
             })
             continue
 
         for node_id, symbols in targets.items():
+            for symbol in symbols:
+                prune(_symbol(tree, symbol), node_id)
             node_status[node_id] = _entry(_combine(*(
                 _code_status(_symbol(tree, symbol)) for symbol in symbols
             )))
 
     stage_summary = {}
-    for stage in catalog["stages"]:
-        stage_id = stage["id"]
-        states = [
-            node_status[node["id"]]["status"]
-            for node in catalog["nodes"]
-            if node["stage_id"] == stage_id
-        ]
+    for stage_id, tasks in TASKS.items():
+        states = [node_status[t]["status"] for t in tasks]
         completed = states.count("completed")
         ready = states.count("ready")
         total = len(states)
@@ -409,6 +432,7 @@ def scan_progress(project_root: Path | str) -> dict[str, Any]:
     total = sum(entry["status"] != "ready" for entry in node_status.values())
     return {
         "node_status": node_status,
+        "residual_placeholders": residuals,
         "stage_summary": stage_summary,
         "recommended_stage_id": recommended,
         "overall": {

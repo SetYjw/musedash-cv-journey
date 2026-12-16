@@ -27,7 +27,7 @@ from PIL import Image, ImageDraw, ImageOps
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from .catalog import LAB01, LAB02, LAB03
+from .course import LAB01, LAB02, LAB03
 from .scanner import _assignments, _definition, _filled, _read_notebook, _training_loop
 
 _CLASSES = ("empty", "hit", "gear", "hold")

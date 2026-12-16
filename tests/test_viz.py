@@ -1,8 +1,18 @@
 """Check the catalog, live repository progress, probes, and local HTTP API."""
 
-import ast
+import torch
+import pytest
+from unittest.mock import patch
+import sys
+from src.viz.tracer import trace
+from src.viz.progress import ApiError,revision
+import time
+import gzip
+import shutil
+import struct
+from http.client import HTTPConnection
+from concurrent.futures import ThreadPoolExecutor
 import base64
-from datetime import datetime, timedelta
 import json
 import math
 from pathlib import Path
@@ -10,16 +20,28 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 from urllib.error import HTTPError
-from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from src.viz.catalog import LAB02, get_catalog, get_node, get_structure
+from src.viz.course import LAB02, TASKS, SNIPPET_REGISTRY, COURSE
+from src.viz.progress import get_progress
 from src.viz.prober import list_probe_ids, run_probe
 from src.viz.scanner import scan_progress
 from src.viz.server import create_server
 
 
 ROOT = Path(__file__).resolve().parents[1]
+SOLUTION_LAB02 = SNIPPET_REGISTRY["sol.lab02.mlp"][0]
+TRANSFORMS_STUB = '''IMAGENET_MEAN = (0.485, 0.456, 0.406)
+IMAGENET_STD = (0.229, 0.224, 0.225)
+
+
+def build_train_transform(image_size, aug_cfg):
+    raise NotImplementedError("TODO(Learner): 请完成 build_train_transform()")
+
+
+def build_eval_transform(image_size):
+    raise NotImplementedError("TODO(Learner): 请完成 build_eval_transform()")
+'''
 STAGE_IDS = [
     "stage1_lab01",
     "stage2_lab02",
@@ -27,21 +49,6 @@ STAGE_IDS = [
     "stage4_v1_train",
     "stage5_v1_live",
 ]
-PIPELINES_BY_STAGE = dict(zip(STAGE_IDS, (
-    ["lab01_preprocess_pipe", "lab01_autograd_pipe"], ["lab02_mlp_pipe"],
-    ["lab03_cnn_pipe"], ["v1_train_pipe"], ["v1_live_pipe"],
-), strict=True))
-STRUCTURES_BY_STAGE = dict(zip(STAGE_IDS, (
-    ["s_lab01_raw_batch", "s_lab01_nchw_batch", "s_lab01_reg_samples", "s_lab01_params_grad"],
-    ["s_lab02_dataset", "s_lab02_images_batch", "s_lab02_labels_batch",
-     "s_lab02_mlp_logits", "s_lab02_ce_loss"],
-    ["s_lab03_cifar_batch", "s_lab03_stage1_fmap", "s_lab03_stage3_fmap",
-     "s_lab03_pooled", "s_lab03_logits"],
-    ["s_v1_dataset", "s_v1_slice_tensor", "s_v1_train_batch", "s_v1_class_weights",
-     "s_v1_cnn_features", "s_v1_logits_and_metrics"],
-    ["s_live_frame_bgr", "s_live_roi_batch", "s_live_perception", "s_live_key_actions"],
-), strict=True))
-CATALOG_FIELDS = {"schema_version", "stages", "pipelines", "nodes", "edges", "structures"}
 PROBE_IDS = {
     "lab01_preprocess", "lab01_autograd",
     "lab02_dataloader", "lab02_mlp",
@@ -56,279 +63,11 @@ PROBE_FIELDS = {
 }
 
 
-class CatalogTests(unittest.TestCase):
-    def assert_text_fields(self, obj, *fields):
-        for field in fields:
-            self.assertIsInstance(obj[field], str, field)
-            self.assertTrue(obj[field].strip(), field)
-
-    def test_stage_overviews_and_node_cards(self):
-        catalog = get_catalog()
-        self.assertEqual(set(catalog), CATALOG_FIELDS)
-        self.assertEqual(catalog["schema_version"], 2)
-        stages = catalog["stages"]
-        self.assertEqual([stage["id"] for stage in stages], STAGE_IDS)
-        self.assertEqual([stage["order"] for stage in stages], list(range(1, 6)))
-
-        for stage in stages:
-            with self.subTest(stage=stage["id"]):
-                self.assertIs(type(stage["order"]), int)
-                self.assert_text_fields(stage, "title", "short_title", "subtitle", "goal")
-                self.assertIsInstance(stage["files"], list)
-                self.assertTrue(stage["files"])
-                self.assertTrue(all((ROOT / filename).is_file() for filename in stage["files"]))
-                stage_id = stage["id"]
-                self.assertEqual(stage["pipeline_ids"], PIPELINES_BY_STAGE[stage_id])
-                self.assertEqual(stage["structure_ids"], STRUCTURES_BY_STAGE[stage_id])
-                overview = stage["overview"]
-                self.assert_text_fields(overview, "summary", "next_action")
-                self.assertIn(len(overview["storyline"]), {3, 4})
-                self.assertIn(len(overview["key_takeaways"]), {2, 3})
-                for key in ("storyline", "key_takeaways"):
-                    self.assertIsInstance(overview[key], list)
-                    self.assertTrue(all(isinstance(item, str) and item.strip() for item in overview[key]))
-
-        nodes = {node["id"]: node for node in catalog["nodes"]}
-        self.assertEqual(len(nodes), 28)
-        self.assertEqual(len(catalog["nodes"]), 28)
-        self.assertNotIn("train_eval_loop", nodes)
-        self.assertEqual({node["stage_id"] for node in nodes.values()}, set(STAGE_IDS))
-        for node_id, node in nodes.items():
-            with self.subTest(node=node_id):
-                self.assertEqual(node, get_node(node_id))
-                self.assertIn(node["kind"], {"data", "object", "function", "module"})
-                self.assert_text_fields(node, "id", "title", "subtitle", "badge_shape", "plain_summary")
-                reference = node["source_ref"]
-                self.assert_text_fields(reference, "file", "symbol")
-                self.assertTrue((ROOT / reference["file"]).is_file(), reference["file"])
-                self.assertIn(node["probe_id"], PROBE_IDS | {None})
-                self.assert_text_fields(node["progress_target"], "type", "file", "check")
-                self.assertEqual(node["progress_target"]["file"], reference["file"])
-                self.assert_text_fields(
-                    node["shape_transform"],
-                    "before_label", "before_shape", "after_label", "after_shape", "changed_note",
-                )
-                self.assertIsInstance(node["key_calls"], list)
-                self.assertIn(len(node["key_calls"]), range(2, 5))
-                self.assertTrue(all(isinstance(call, str) and call.strip() for call in node["key_calls"]))
-
-                cards = node["cards"]
-                self.assert_text_fields(cards["io"], "input_type", "input_shape", "output_type", "output_shape")
-                self.assert_text_fields(cards["anatomy"], "what_is_it", "cpp_analogy", "called_by")
-                for key in ("holds", "calls"):
-                    self.assertIsInstance(cards["anatomy"][key], list)
-                    self.assertTrue(all(isinstance(item, str) for item in cards["anatomy"][key]))
-                self.assert_text_fields(cards["why"], "purpose", "if_omitted")
-        self.assertIsNone(get_node("unknown_viz_node"))
-
-        listed = list_probe_ids()
-        self.assertIsInstance(listed, list)
-        self.assertEqual(len(listed), len(PROBE_IDS))
-        self.assertEqual(set(listed), PROBE_IDS)
-        self.assertEqual({node["probe_id"] for node in nodes.values()} - {None}, PROBE_IDS)
-
-    def test_pipeline_membership_and_edges(self):
-        catalog = get_catalog()
-        nodes = {node["id"]: node for node in catalog["nodes"]}
-        structures = {structure["id"]: structure for structure in catalog["structures"]}
-        pipelines = catalog["pipelines"]
-        self.assertEqual([pipe["id"] for pipe in pipelines], [
-            pipeline_id for stage in STAGE_IDS for pipeline_id in PIPELINES_BY_STAGE[stage]
-        ])
-        self.assertEqual(catalog["edges"], [edge for pipe in pipelines for edge in pipe["edges"]])
-        self.assertEqual(len({edge["id"] for edge in catalog["edges"]}), len(catalog["edges"]))
-        self.assertCountEqual([
-            node_id for pipe in pipelines for lane in pipe["lanes"] for node_id in lane["step_ids"]
-        ], nodes.keys())
-
-        for pipe in pipelines:
-            with self.subTest(pipeline=pipe["id"]):
-                self.assertIn(pipe["id"], PIPELINES_BY_STAGE[pipe["stage_id"]])
-                self.assert_text_fields(pipe, "title", "subtitle")
-                if pipe["id"] in {"lab01_preprocess_pipe", "lab03_cnn_pipe"}:
-                    self.assertIsNone(pipe["loop_context"])
-                else:
-                    self.assert_text_fields(pipe["loop_context"], "outer_label", "inner_label", "cycle_note")
-
-                lane_ids = [lane["id"] for lane in pipe["lanes"]]
-                self.assertEqual(len(lane_ids), len(set(lane_ids)))
-                steps = []
-                for lane in pipe["lanes"]:
-                    self.assert_text_fields(lane, "id", "title", "badge", "description")
-                    self.assertIn(lane["role"], {"setup", "main", "auxiliary", "train", "eval"})
-                    self.assertIs(type(lane["is_loop_body"]), bool)
-                    self.assertIsInstance(lane["step_ids"], list)
-                    self.assertTrue(lane["step_ids"])
-                    for node_id in lane["step_ids"]:
-                        node = nodes[node_id]
-                        self.assertEqual(
-                            (node["stage_id"], node["pipeline_id"], node["lane_id"]),
-                            (pipe["stage_id"], pipe["id"], lane["id"]),
-                        )
-                    steps.extend(lane["step_ids"])
-
-                endpoints = set()
-                for edge in pipe["edges"]:
-                    self.assertEqual(set(edge), {
-                        "id", "pipeline_id", "stage_id", "source", "target",
-                        "label", "shape_hint", "structure_id", "kind",
-                    })
-                    self.assert_text_fields(edge, "id", "label", "shape_hint")
-                    self.assertEqual(edge["pipeline_id"], pipe["id"])
-                    self.assertEqual(edge["stage_id"], pipe["stage_id"])
-                    self.assertIn(edge["kind"], {"flow", "branch", "merge", "loop_back"})
-                    endpoints.update((edge["source"], edge["target"]))
-                    self.assertNotEqual(edge["source"], edge["target"])
-                    if edge["structure_id"] is not None:
-                        structure = structures[edge["structure_id"]]
-                        self.assertEqual(structure["stage_id"], pipe["stage_id"])
-                        self.assertIn(edge["source"], structure["flow_links"]["produced_by"])
-                        self.assertIn(edge["target"], structure["flow_links"]["consumed_by"])
-                self.assertEqual(endpoints, set(steps))
-
-    def test_pipeline_branching_and_shape_paths(self):
-        catalog = get_catalog()
-        pipelines = {pipe["id"]: pipe for pipe in catalog["pipelines"]}
-        expected_edges = {
-            "lab01_preprocess_pipe": {("raw_nhwc_tensor", "preprocess_batch", "flow")},
-            "lab01_autograd_pipe": {
-                ("linear_forward", "mse_loss", "flow"), ("mse_loss", "autograd_backward", "flow"),
-                ("autograd_backward", "sgd_step", "flow"), ("sgd_step", "linear_forward", "loop_back"),
-            },
-        }
-        for pipeline_id, expected in expected_edges.items():
-            self.assertEqual(
-                {(e["source"], e["target"], e["kind"]) for e in pipelines[pipeline_id]["edges"]}, expected
-            )
-
-        mlp = pipelines["lab02_mlp_pipe"]
-        self.assertEqual({lane["role"]: lane["step_ids"] for lane in mlp["lanes"]}, {
-            "setup": ["fashion_dataset", "dataloader_batch"], "main": ["simple_mlp", "cross_entropy"],
-            "train": ["train_loop"], "eval": ["eval_loop"],
-        })
-        self.assertTrue({
-            ("cross_entropy", "train_loop", "branch"), ("cross_entropy", "eval_loop", "branch"),
-            ("train_loop", "simple_mlp", "loop_back"),
-        } <= {(e["source"], e["target"], e["kind"]) for e in mlp["edges"]})
-        self.assertEqual(get_node("train_loop")["source_ref"], {"file": LAB02, "symbol": "train_one_epoch"})
-        self.assertEqual(get_node("eval_loop")["source_ref"], {"file": LAB02, "symbol": "evaluate"})
-        self.assertEqual(get_node("train_loop")["key_calls"], [
-            "model.train()", "optimizer.zero_grad()", "loss.backward()", "optimizer.step()",
-        ])
-        self.assertTrue({"model.eval()", "torch.inference_mode()"} <= set(get_node("eval_loop")["key_calls"]))
-
-        self.assertEqual(
-            [edge["shape_hint"] for edge in pipelines["lab03_cnn_pipe"]["edges"]],
-            ["(B, 3, 32, 32)", "(B, 32, 16, 16)", "(B, 128, 4, 4)", "(B, 128, 1, 1)"],
-        )
-        self.assertEqual(pipelines["lab03_cnn_pipe"]["lanes"][0]["step_ids"], [
-            "cifar_transforms", "conv_stage1", "conv_stage2_3", "adaptive_avg_pool", "linear_head",
-        ])
-        self.assertEqual(get_node("linear_head")["shape_transform"]["after_shape"], "(B, 10)")
-        train = pipelines["v1_train_pipe"]
-        self.assertEqual([(lane["role"], lane["step_ids"], lane["is_loop_body"]) for lane in train["lanes"]], [
-            ("setup", ["musedash_dataset", "v1_transforms"], False),
-            ("auxiliary", ["class_weights"], False),
-            ("train", ["simple_musedash_cnn", "trainer_amp_loop"], True),
-            ("eval", ["checkpoint_eval"], True),
-        ])
-        self.assertTrue({
-            ("musedash_dataset", "class_weights", "branch"), ("class_weights", "trainer_amp_loop", "merge"),
-            ("trainer_amp_loop", "simple_musedash_cnn", "loop_back"),
-        } <= {(e["source"], e["target"], e["kind"]) for e in train["edges"]})
-
-        live = pipelines["v1_live_pipe"]
-        live_steps = ["window_capture", "roi_crop", "window_perception", "v1_rule_controller", "input_driver"]
-        self.assertEqual(live["lanes"][0]["step_ids"], live_steps)
-        self.assertEqual([(edge["source"], edge["target"]) for edge in live["edges"] if edge["kind"] == "flow"],
-                         list(zip(live_steps, live_steps[1:])))
-        self.assertTrue(any(edge["kind"] == "loop_back" for edge in live["edges"]))
-        self.assertIn("60 FPS", live["loop_context"]["outer_label"])
-
-    def test_structure_guide_has_axes_evolution_slices_and_round_trip_links(self):
-        catalog = get_catalog()
-        nodes = {node["id"]: node for node in catalog["nodes"]}
-        structures = {structure["id"]: structure for structure in catalog["structures"]}
-        self.assertEqual(len(structures), 24)
-        self.assertEqual(len(catalog["structures"]), 24)
-        axis_roles = {"batch", "channel", "height", "width", "feature", "class", "field"}
-
-        for structure_id, structure in structures.items():
-            with self.subTest(structure=structure_id):
-                self.assertEqual(get_structure(structure_id), structure)
-                self.assertIn(structure_id, STRUCTURES_BY_STAGE[structure["stage_id"]])
-                self.assertIn(structure["category"], {"dataset", "tensor", "scalar", "object"})
-                if structure.get("probe_id") is not None:
-                    self.assertIn(structure["probe_id"], PROBE_IDS)
-                    self.assertTrue(any(
-                        n["stage_id"] == structure["stage_id"] and n["probe_id"] == structure["probe_id"]
-                        for n in nodes.values()
-                    ))
-                self.assert_text_fields(structure, "name", "code_name", "summary", "shape_display", "dtype", "value_range")
-                self.assertIsInstance(structure.get("extra_note", ""), str)
-                self.assertIsInstance(structure["axes"], list)
-                self.assertTrue(structure["axes"])
-                for axis in structure["axes"]:
-                    self.assert_text_fields(axis, "axis", "symbol", "size", "meaning", "example", "color_role")
-                    self.assertIn(axis["color_role"], axis_roles)
-                    self.assertFalse(axis["size"].lstrip().startswith("-"))
-                self.assert_text_fields(
-                    structure["evolution"], "from_label", "from_shape", "current_shape", "to_label", "to_shape", "why_changed",
-                )
-                self.assertEqual(structure["evolution"]["current_shape"], structure["shape_display"])
-                self.assertIsInstance(structure["slices"], list)
-                self.assertIn(len(structure["slices"]), {2, 3, 4})
-                self.assertEqual(
-                    len({item["expr"] for item in structure["slices"]}), len(structure["slices"])
-                )
-                for item in structure["slices"]:
-                    self.assert_text_fields(item, "expr", "result_shape", "meaning")
-                    expr = ast.parse(item["expr"], mode="eval").body
-                    self.assertIsInstance(expr, (ast.Attribute, ast.Call, ast.Subscript))
-
-                links = structure["flow_links"]
-                self.assertEqual(set(links), {"produced_by", "consumed_by"})
-                if structure_id != "s_lab01_reg_samples":
-                    self.assertTrue(links["produced_by"])
-                pipeline_ids = set()
-                for linked_nodes in links.values():
-                    self.assertIsInstance(linked_nodes, list)
-                    self.assertEqual(len(linked_nodes), len(set(linked_nodes)))
-                    for node_id in linked_nodes:
-                        self.assertEqual(nodes[node_id]["stage_id"], structure["stage_id"])
-                        self.assertIn(structure_id, nodes[node_id]["structure_ids"])
-                        pipeline_ids.add(nodes[node_id]["pipeline_id"])
-                self.assertEqual(len(pipeline_ids), 1)
-
-        for node_id, node in nodes.items():
-            with self.subTest(node=node_id):
-                self.assertIsInstance(node["structure_ids"], list)
-                self.assertIn(len(node["structure_ids"]), {1, 2, 3})
-                self.assertEqual(len(node["structure_ids"]), len(set(node["structure_ids"])))
-                for structure_id in node["structure_ids"]:
-                    structure = structures[structure_id]
-                    self.assertEqual(node["stage_id"], structure["stage_id"])
-                    flow_links = structure["flow_links"]
-                    self.assertIn(node_id, flow_links["produced_by"] + flow_links["consumed_by"])
-        self.assertIsNone(get_structure("unknown_viz_structure"))
-
-    def test_catalog_accessors_do_not_expose_shared_state(self):
-        catalog = get_catalog()
-        node_id = catalog["nodes"][0]["id"]
-        structure_id = catalog["structures"][0]["id"]
-        catalog["pipelines"][0]["lanes"][0]["step_ids"].clear()
-        get_node(node_id)["structure_ids"].clear()
-        get_structure(structure_id)["axes"].clear()
-        self.assertTrue(get_catalog()["pipelines"][0]["lanes"][0]["step_ids"])
-        self.assertTrue(get_node(node_id)["structure_ids"])
-        self.assertTrue(get_structure(structure_id)["axes"])
-
-
 class ProgressTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.progress = scan_progress(ROOT)
-        cls.nodes = get_catalog()["nodes"]
+        cls.nodes = [{"id": t, "stage_id": k} for k, ts in TASKS.items() for t in ts]
 
     def test_progress_contract_covers_catalog(self):
         progress = self.progress
@@ -399,20 +138,10 @@ class ProgressTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
-            for rel in (
-                "labs/01_tensor_and_autograd.ipynb",
-                "labs/02_mlp_mnist_pipeline.ipynb",
-                "labs/03_cnn_cifar10_visual.ipynb",
-                "src/data/dataset.py",
-                "src/data/transforms.py",
-                "src/models/simple_cnn.py",
-                "src/engine/trainer.py",
-            ):
-                dst = tmp_root / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(ROOT / rel, dst)
-
-            lab02_path = tmp_root / "labs/02_mlp_mnist_pipeline.ipynb"
+            # 用参考答案 notebook 作夹具，避免依赖学习者当前的作业内容。
+            lab02_path = tmp_root / LAB02
+            lab02_path.parent.mkdir(parents=True)
+            shutil.copy2(ROOT / SOLUTION_LAB02, lab02_path)
             raw = lab02_path.read_text(encoding="utf-8")
 
             # 1. 验证 val_loader 为 shuffle=True 时会精确提示 in_progress
@@ -424,6 +153,7 @@ class ProgressTests(unittest.TestCase):
                 )
             lab02_path.write_text(with_true, encoding="utf-8")
             prog_true = scan_progress(tmp_root)
+            self.assertIn("shuffle=True", get_progress(tmp_root)["warnings"]["lab02.batch"])
             loader_true = prog_true["node_status"]["dataloader_batch"]
             self.assertEqual(loader_true["status"], "in_progress")
             self.assertIn("val_loader", loader_true["note"])
@@ -498,10 +228,15 @@ class ProbeAssertions:
 
 class ProbeTests(ProbeAssertions, unittest.TestCase):
     def test_learner_and_auto_report_unimplemented_transforms(self):
-        for mode in ("learner", "auto"):
-            with self.subTest(mode=mode):
-                result = run_probe("v1_transforms", mode, ROOT)
-                self.assert_learner_todo(result, "v1_transforms")
+        # 用固定的 TODO 桩代替学习者文件：学习者写完 transforms 后本测试也不应失败。
+        with TemporaryDirectory() as directory:
+            stub = Path(directory) / "src/data/transforms.py"
+            stub.parent.mkdir(parents=True)
+            stub.write_text(TRANSFORMS_STUB, encoding="utf-8")
+            for mode in ("learner", "auto"):
+                with self.subTest(mode=mode):
+                    result = run_probe("v1_transforms", mode, directory)
+                    self.assert_learner_todo(result, "v1_transforms")
 
     def test_every_solution_probe_runs_and_each_stage_has_visual_results(self):
         snapshots = {}
@@ -515,15 +250,11 @@ class ProbeTests(ProbeAssertions, unittest.TestCase):
                 self.assertTrue(any(result[key] for key in ("tensors", "images", "bars", "details")))
                 snapshots[probe_id] = result
 
-        for stage_id in STAGE_IDS:
-            with self.subTest(stage=stage_id):
-                stage_probes = [
-                    snapshots[node["probe_id"]]
-                    for node in get_catalog()["nodes"]
-                    if node["stage_id"] == stage_id and node["probe_id"] in snapshots
-                ]
-                self.assertTrue(any(result["tensors"] for result in stage_probes))
-                self.assertTrue(any(result["images"] for result in stage_probes))
+        self.assertEqual(set(list_probe_ids()), PROBE_IDS)
+        for prefix in ("lab01", "lab02", "lab03", "v1_live", "v1_"):
+            stage = [v for k,v in snapshots.items() if k.startswith(prefix)]
+            self.assertTrue(any(v["tensors"] for v in stage))
+            self.assertTrue(any(v["images"] for v in stage))
 
         for probe_id, expected in {
             "lab01_preprocess": {
@@ -598,24 +329,12 @@ class HTTPTests(ProbeAssertions, unittest.TestCase):
                 self.assertEqual(content_type, mime)
                 self.assertTrue(content)
 
-    def test_state_serves_catalog_and_real_progress(self):
-        status, data = self.request_json("/api/state")
-        self.assertEqual(status, 200)
-        self.assertEqual(
-            set(data), CATALOG_FIELDS | {"progress", "recommended_stage_id", "generated_at"}
-        )
-        catalog = get_catalog()
-        self.assertEqual({key: data[key] for key in CATALOG_FIELDS}, catalog)
-        self.assertEqual(data["schema_version"], 2)
-        self.assertEqual(data["progress"], scan_progress(ROOT))
-        self.assertEqual(data["recommended_stage_id"], data["progress"]["recommended_stage_id"])
-        self.assertEqual(datetime.fromisoformat(data["generated_at"]).utcoffset(), timedelta(0))
-
     def test_probe_serves_learner_todo_and_solution_snapshot(self):
         probe_id = "v1_transforms"
         status, result = self.request_json("/api/probe", {"probe_id": probe_id, "mode": "learner"})
         self.assertEqual(status, 200)
-        self.assert_learner_todo(result, probe_id)
+        self.assert_probe_payload(result, probe_id)
+        self.assertEqual(result["source_used"], "learner")
 
         status, result = self.request_json("/api/probe", {"probe_id": probe_id, "mode": "solution"})
         self.assertEqual(status, 200)
@@ -635,13 +354,6 @@ class HTTPTests(ProbeAssertions, unittest.TestCase):
                 self.assertEqual(status, 400)
                 self.assertTrue(body["error"])
 
-    def test_source_reads_utf8_and_counts_lines(self):
-        filename = "scripts/viz_pipeline.py"
-        status, result = self.request_json(f"/api/source?{urlencode({'file': filename})}")
-        self.assertEqual(status, 200)
-        content = (ROOT / filename).read_text(encoding="utf-8-sig")
-        self.assertEqual(result, {"file": filename, "lines": len(content.splitlines()), "content": content})
-
     def test_source_blocks_traversal_and_paths_outside_allowed_directories(self):
         for query in (
             "file=../README.md",
@@ -655,11 +367,335 @@ class HTTPTests(ProbeAssertions, unittest.TestCase):
             "file=src/viz/server.py&file=scripts/viz_pipeline.py",
         ):
             with self.subTest(query=query):
-                status, body = self.request_json(f"/api/source?{query}")
-                self.assertIn(status, {400, 403})
+                status, body = self.request_json(f"/api/snippet?{query.replace('file=', 'ref=')}" )
+                self.assertIn(status, {400, 403, 404})
                 self.assertTrue(body["error"])
                 self.assertNotIn("content", body)
 
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_contract(self):
+        status, course = self.request_json("/api/course")
+        assert status == 200 and course == COURSE and course["schema_version"] == 3
+        order = "raw dataset transform batch forward logits loss backward step evaluate".split()
+        assert [s["id"] for s in course["slots"]] == order
+        assert course["topology"]["main_order"] == order[:-1]
+        assert course["topology"]["eval_branch"]["from"] == "step"
+        assert {x["symbol"] for x in course["dim_roles"].values() if x["semantic_color"]} == set("BCHWK")
+        nodes = []
+        assert [s["id"] for s in course["stages"]] == ["lab02", "lab03", "v1"]
+        for stage in course["stages"]:
+            assert list(stage["bindings"]) == order
+            nodes.extend(stage["bindings"].values())
+        assert [[len(t["nodes"]) for t in c["tracks"]] for c in course["capsules"]] == [[2, 4], [4]]
+        for c in course["capsules"]:
+            for track in c["tracks"]:
+                for node in track["nodes"]:
+                    assert node["L3_view"]["probe_id"] in PROBE_IDS
+                    nodes.append(node)
+        assert {i for n in nodes for i in n["progress_ids"]} == set(scan_progress(ROOT)["node_status"])
+        assert len({n["node_id"] for n in nodes}) == 40
+        assert {n["L3_view"]["kind"] for n in nodes} == set(
+            "image_raw dataset_sample transform_compare batch_stack flatten_mlp fmap_strip "
+            "logits_bars loss_scalar grad_panel param_delta eval_branch probe_view".split())
+        snippets = {}
+        for ref in SNIPPET_REGISTRY:
+            status, data = self.request_json("/api/snippet?ref=" + ref)
+            assert status == 200, ref
+            assert "outputs" not in data and str(ROOT) not in data["content"]
+            assert (ROOT / data["file"]).is_file()
+            snippets[ref] = data["content"]
+        for item in course["slots"] + nodes[30:]:
+            short = item["short"].strip()
+            assert 0 < len(short) <= (8 if short.isascii() else 4)
+        for node in nodes:
+            shape, view, code, tips = (node[k] for k in ("L2_shape", "L3_view", "L5_code", "L6_tips"))
+            for port in shape["inputs"] + shape["outputs"]:
+                assert all(role in course["dim_roles"] for _, role in port["dims"])
+            visible = [node["L1_what"], shape["note"], view["caption"], node["reuse_note"] or ""]
+            assert sum(len(t.strip()) for t in visible) <= 160
+            for value, limit in zip(visible + [code["todo_hint"], tips["pitfall"], tips["cpp"]],
+                                    [45, 45, 40, 35, 45, 70, 70], strict=True):
+                assert len(value.strip()) <= limit
+            assert code["ref"] in snippets and (not code["solution_ref"] or code["solution_ref"] in snippets)
+            assert 1 <= len(node["L4_api"]) <= 3
+            for api in node["L4_api"]:
+                assert all(len(desc.strip()) <= 30 for _, desc in api["params"])
+                assert api["line"] in [s.strip() for s in snippets[api["ref"]].splitlines()], api
+
+    def test_progress_and_revision(self):
+        # 真实仓库只做与学习进度无关的结构断言；具体进度规则见 test_focus_rules 等夹具测试。
+        status, data = self.request_json("/api/progress")
+        assert status == 200 and len(data["tasks"]) == 28
+        stages = [s["id"] for s in COURSE["stages"]]
+        slots = [s["id"] for s in COURSE["slots"]]
+        assert data["focus"]["stage"] in stages and data["focus"]["slot"] == "raw"
+        assert data["next_task"] is None or (
+            data["next_task"]["stage"] in stages and data["next_task"]["slot"] in slots)
+        assert [s for s in data["stage_summary"]] == stages
+        assert [s["total"] for s in data["stage_summary"].values()] == [6, 4, 6]
+        for e in data["residual_placeholders"]:
+            assert e["task_id"] in data["tasks"] and e["line"] > 0
+        for path, body in [("/api/snippet?ref=lab02.mlp&revision=old", None),
+                           ("/api/trace", dict(REQUEST, revision="old"))]:
+            status, error = self.request_json(path, body)
+            assert status == 409 and error["current_revision"] == data["revision"]
+
+    def test_security(self):
+        for path in ["/api/state", "/api/source", "/api/v3/course", "/js/../server.py"]:
+            assert self.request(path)[0] == 404
+        for payload in [dict(REQUEST, seed=True), dict(REQUEST, extra=0), [],
+                        dict(REQUEST, pick={"by":"index","value":6000}),
+                        dict(REQUEST, pick={"by":"random","value":1})]:
+            assert self.request("/api/trace", payload)[0] == 400
+        for headers, body, expected in [
+            ([("Host","evil.test")], b"{}", 403), ([("Host","local"),("Host","local")], b"{}",403),
+            ([("Origin","https://example.org")],b"{}",403),
+            ([("Transfer-Encoding","chunked")], b"{}",400), ([("Content-Type","text/plain")], b"{}",415),
+            ([],b'{"a":1,"a":2}',400), ([],b"x"*16385,413), ([],b"\xff",400),
+            ([("Content-Length","2"),("Content-Length","2")],b"{}",400)]:
+            conn = HTTPConnection(*self.server.server_address)
+            keys = dict(headers)
+            conn.putrequest("POST","/api/trace",skip_host="Host" in keys)
+            for name, val in headers:
+                conn.putheader(name, self.base_url[7:] if val=="local" else val)
+            if "Content-Length" not in keys:
+                conn.putheader("Content-Length", str(len(body)))
+            if "Content-Type" not in keys:
+                conn.putheader("Content-Type","application/json")
+            conn.endheaders(body)
+            response = conn.getresponse()
+            assert response.status == expected and "Access-Control-Allow-Origin" not in response.headers
+            assert response.headers["Cache-Control"] == "no-store"
+            assert json.loads(response.read())["code"]
+            conn.close()
+
+
+    def test_trace_and_probe_isolation(self):
+        state = torch.get_rng_state()
+        threads = torch.get_num_threads()
+        body = dict(REQUEST,seed=131)
+        probe = {"probe_id":"lab01_autograd"}
+        with ThreadPoolExecutor(4) as pool:
+            results = list(pool.map(lambda args:self.request_json(*args),[("/api/trace",body),("/api/probe",probe)]*2))
+        assert all(status==200 for status,_ in results)
+        assert results[:2]==results[2:]
+        assert torch.equal(state,torch.get_rng_state()) and threads==torch.get_num_threads()
+
+    def test_http_traces(self):
+        for key in ("lab02","lab02","lab03","v1"):
+            body = REQUEST if key=="lab02" else dict(REQUEST,stage=key,pick={"by":"class","value":0})
+            start = time.perf_counter()
+            status,_,raw = self.request("/api/trace",body)
+            elapsed = time.perf_counter()-start
+            assert status==200 and len(raw)<=512*1024
+            data = json.loads(raw)
+            assert set(data["steps"])=={s["id"] for s in COURSE["slots"]}
+            if key=="lab02":
+                if hasattr(self,"previous"):
+                    assert elapsed<1 and self.previous==data
+                self.previous = data
+                assert data["data_mode"]=="real"
+                # 来源取决于学习者当前进度；具体降级行为由 test_rollback 夹具测试覆盖。
+                assert all(data["origins"][s]["impl"] in {"learner","reference"}
+                           for s in ("forward","backward","step","evaluate"))
+            else:
+                assert elapsed<3
+                assert data["data_mode"]=="synthetic"
+                assert len(data["steps"]["forward"]["cnn"]["stages"])==(3 if key=="lab03" else 4)
+                if key=="v1":
+                    weights = data["steps"]["loss"]["class_weights"]
+                    assert weights[0]<weights[1]==weights[2]==weights[3]
+            def check_png(value):
+                if isinstance(value,dict):
+                    for v in value.values():
+                        check_png(v)
+                elif isinstance(value,list):
+                    for v in value:
+                        check_png(v)
+                elif isinstance(value,str) and value.startswith("data:image/"):
+                    png=base64.b64decode(value.split(",")[1],validate=True)
+                    assert png.startswith(bytes.fromhex("89504e470d0a1a0a")) and png.endswith(bytes.fromhex("49454e44ae426082"))
+            check_png(data)
+
+
+REQUEST = {"stage":"lab02","pick":{"by":"class","value":9},"seed":42}
+
+def test_numeric_single_step():
+    result = trace(ROOT,REQUEST)
+    steps = result["steps"]
+    batch,pos = steps["batch"],result["sample"]["selected_pos"]
+    indices = batch["indices"]
+    assert len(set(indices))==64 and indices[pos]==result["sample"]["index"]
+    folder = ROOT/"labs/_lab_data/FashionMNIST/raw"
+    def read(name,header,count):
+        with (folder/("train-"+name+"-ubyte")).open("rb") as stream:
+            stream.seek(header)
+            return torch.frombuffer(bytearray(stream.read(count)),dtype=torch.uint8)
+    pixels = read("images-idx3",16,6000*784).reshape(6000,1,28,28)[indices]
+    y = read("labels-idx1",8,6000).long()[indices]
+    x = (pixels.float()/255-.5)/.5
+    assert x.min()==-1 and x.max()==1 and y[pos]==9
+    assert pixels[pos].flatten().tolist()==steps["raw"]["matrix"]
+    def compare(actual,expected):
+        torch.testing.assert_close(torch.as_tensor(actual),torch.as_tensor(expected),atol=1e-6,rtol=1e-5)
+    compare(steps["transform"]["normalized"]["matrix"],x[pos].flatten())
+    with torch.random.fork_rng(devices=[]):
+        previous = torch.get_num_threads()
+        try:
+            torch.set_num_threads(1)
+            torch.random.default_generator.manual_seed(43)
+            nn = torch.nn
+            model = nn.Sequential(nn.Flatten(),nn.Linear(784,256),nn.ReLU(),nn.Dropout(.2),nn.Linear(256,10))
+            optimizer = torch.optim.AdamW(model.parameters(),lr=1e-3)
+            before = [p.detach().clone() for p in model.parameters()]
+            torch.random.default_generator.manual_seed(44)
+            hidden = model[:3](x)
+            logits = model[3:](hidden)
+            loss = nn.CrossEntropyLoss()(logits,y)
+            loss.backward()
+            compare(steps["logits"]["values"],logits[pos].detach())
+            compare(steps["loss"]["sample_loss"],-logits[pos].log_softmax(0)[9].item())
+            compare(steps["loss"]["batch_loss"],loss.item())
+            assert 1.6 <= loss.item() <= 3.0
+            unit = int(hidden[pos].argmax())
+            compare(steps["backward"]["first_layer_grad"]["values"],model[1].weight.grad[unit])
+            optimizer.step()
+            for p,old,g,d in zip(model.parameters(),before,steps["backward"]["layer_grads"],
+                                 steps["step"]["layer_deltas"],strict=True):
+                compare(g["l2_norm"],p.grad.norm())
+                compare(d["delta_l2"],(p.detach()-old).norm())
+            torch.random.default_generator.manual_seed(44)
+            compare(steps["step"]["loss_after"],nn.CrossEntropyLoss()(model(x),y).item())
+            assert steps["step"]["total_delta_norm"]>0
+            assert steps["evaluate"]["params_unchanged"] and steps["evaluate"]["buffers_unchanged"]
+        finally:
+            torch.set_num_threads(previous)
+
+
+@pytest.fixture
+def project(tmp_path):
+    # 学习者 notebook 位置放参考答案的完整实现：夹具内容固定，不随学习者作业进度变化。
+    for path, source in ((LAB02, SOLUTION_LAB02), (SOLUTION_LAB02, SOLUTION_LAB02)):
+        (tmp_path/path).parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(ROOT/source,tmp_path/path)
+    folder = tmp_path/"_lab_data/FashionMNIST/raw"
+    folder.mkdir(parents=True)
+    for name,count in (("train",6000),("t10k",1000)):
+        (folder/f"{name}-images-idx3-ubyte").write_bytes(struct.pack(">4I",2051,count,28,28)+bytes(range(196))*4*count)
+        (folder/f"{name}-labels-idx1-ubyte").write_bytes(struct.pack(">2I",2049,count)+bytes(range(10))*(count//10))
+    return tmp_path
+
+
+def test_idx(project):
+    folder = project/"_lab_data/FashionMNIST/raw"
+    with patch.dict(sys.modules,{"torchvision":None}):
+        baseline = trace(project,REQUEST)
+        for path in list(folder.iterdir()):
+            path.with_suffix(".gz").write_bytes(gzip.compress(path.read_bytes()))
+            path.unlink()
+        assert trace(project,REQUEST)["steps"]==baseline["steps"]
+    path = folder/"train-labels-idx1-ubyte.gz"
+    data = gzip.decompress(path.read_bytes())
+    for content in (b"0000"+data[4:],data[:-1],data[:-1]+bytes([10]),None):
+        if content:
+            path.write_bytes(gzip.compress(content))
+        else:
+            path.unlink()
+        with pytest.raises(ApiError) as error:
+            trace(project,REQUEST)
+        assert error.value.status==422
+        assert error.value.payload["code"]==("data_invalid" if content else "data_missing")
+
+
+def test_progress_transitions(project):
+    notebook = project/LAB02
+    original = json.loads(notebook.read_text(encoding="utf8"))
+    for done,slot in ((3,"forward"),(4,"backward"),(5,"evaluate"),(6,"transform")):
+        old = revision(project)
+        cells = list(original["cells"])
+        for task in ["SimpleMLP","train_one_epoch","evaluate"][done-3:]:
+            cells.append({"cell_type":"code","source":("class SimpleMLP: pass" if task=="SimpleMLP" else
+                         f"def {task}(*args): raise NotImplementedError")})
+        notebook.write_text(json.dumps({"cells":cells}),encoding="utf8")
+        data = get_progress(project)
+        assert data["revision"]!=old
+        assert data["stage_summary"]["lab02"]["done"]==done
+        assert data["next_task"]["slot"]==slot
+        assert data["focus"]=={"stage":"lab02","slot":"raw"}
+        with pytest.raises(ApiError) as error:
+            trace(project,dict(REQUEST,revision=old))
+        assert error.value.status==409
+
+
+def test_rollback(project):
+    path = project/LAB02
+    raw = path.read_text(encoding="utf8")
+    baseline = trace(project,REQUEST)
+    path.write_text('{"cells":[]}',encoding="utf8")
+    assert trace(project,REQUEST)["steps"]==baseline["steps"]
+    for old,new,slot in [
+        ("return self.net(x)","raise RuntimeError()","forward"),
+        ("return self.net(x)","return self.net(x)[:, :2]","forward"),
+        ("return self.net(x)","return self.net(x)*float('nan')","forward"),
+        ("loss.backward()","if False: loss.backward()","backward"),
+        ("optimizer.step()","if False: optimizer.step()","backward"),
+        ("model.eval()","model.eval(); next(model.parameters()).add_(1)","evaluate"),
+        ("def train_one_epoch(","def missing_train(","backward"),
+    ]:
+        assert old in raw
+        path.write_text(raw.replace(old,new),encoding="utf8")
+        progress = scan_progress(project)
+        result = trace(project,REQUEST)
+        assert result["origins"][slot]["impl"]=="reference"
+        if slot=="backward":
+            assert result["origins"]["forward"]["impl"]=="learner"
+        assert result["steps"]==baseline["steps"]
+        assert progress==scan_progress(project)
+
+
+def test_residual_placeholder(project):
+    path = project/LAB02
+    clean = path.read_text(encoding="utf8")
+    notebook = json.loads(clean)
+    for cell in notebook["cells"]:
+        lines = cell["source"] if isinstance(cell["source"], list) else cell["source"].splitlines(keepends=True)
+        hits = [i for i, line in enumerate(lines) if line.strip() == "return self.net(x)"]
+        if cell["cell_type"] == "code" and hits:
+            lines.insert(hits[0] + 1, '        raise NotImplementedError("TODO(Learner): 请完成 SimpleMLP.forward()")\n')
+            cell["source"] = lines
+            break
+    else:
+        raise AssertionError("参考 notebook 中没有找到 SimpleMLP.forward 的 return 行")
+    path.write_text(json.dumps(notebook, ensure_ascii=False), encoding="utf8")
+    data = get_progress(project)
+    assert data["tasks"]["simple_mlp"]["status"] == "completed"
+    assert [(e["task_id"], e["file"]) for e in data["residual_placeholders"]] == [("simple_mlp", LAB02)]
+    assert trace(project, REQUEST)["origins"]["forward"]["impl"] == "learner"
+    path.write_text(clean, encoding="utf8")
+    assert get_progress(project)["residual_placeholders"] == []
+
+
+def _scan_with(overrides):
+    """真实扫描结果的结构 + 人为指定的学习任务状态（仓库提供的 ready 任务保持不变）。"""
+    real = scan_progress(ROOT)
+    tasks = {k: dict(v) for k, v in real["node_status"].items()}
+    stage_ids = {"lab02": "stage2_lab02", "lab03": "stage3_lab03", "v1": "stage4_v1_train"}
+    for stage, state in overrides.items():
+        for task in TASKS[stage_ids[stage]]:
+            if tasks[task]["status"] != "ready":
+                tasks[task]["status"] = state(task) if callable(state) else state
+    return dict(real, node_status=tasks, residual_placeholders=[])
+
+
+@pytest.mark.parametrize("overrides,focus,next_task", [
+    ({"lab02": "upcoming", "lab03": "upcoming", "v1": "upcoming"}, "lab02", {"stage": "lab02", "slot": "dataset"}),
+    ({"lab02": "completed", "lab03": "upcoming", "v1": "upcoming"}, "lab02", {"stage": "lab03", "slot": "transform"}),
+    ({"lab02": "completed", "lab03": lambda t: "in_progress" if t == "conv_stage1" else "upcoming", "v1": "upcoming"},
+     "lab03", {"stage": "lab03", "slot": "forward"}),
+    ({"lab02": "completed", "lab03": "completed", "v1": "completed"}, "v1", None),
+])
+def test_focus_rules(overrides, focus, next_task):
+    with patch("src.viz.progress.scan_progress", return_value=_scan_with(overrides)):
+        data = get_progress(ROOT)
+    assert data["focus"] == {"stage": focus, "slot": "raw"}
+    assert data["next_task"] == next_task

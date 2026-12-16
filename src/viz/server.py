@@ -1,7 +1,5 @@
-"""Serve the local pipeline visualizer and its read-only repository APIs."""
+"""Loopback-only server for the teaching visualizer."""
 
-from datetime import datetime, timezone
-from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
@@ -9,199 +7,135 @@ from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs
 
-from .catalog import get_catalog
+from .course import COURSE
 from .prober import list_probe_ids, run_probe
-from .scanner import scan_progress
+from .progress import ApiError, get_progress, get_snippet
+from .tracer import trace
 
 
 _WEB_ROOT = Path(__file__).resolve().parent / "web"
-_STATIC_FILES = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
-    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-}
-_SOURCE_DIRECTORIES = {"src", "solutions", "scripts", "configs", "docs"}
-_PROBE_MODES = {"auto", "learner", "solution"}
-_PROBE_LOCK = Lock()
-_MAX_REQUEST_BYTES = 16 * 1024
-_LOG = logging.getLogger(__name__)
+_STATIC_FILES = {"/":"index.html","/styles.css":"styles.css","/app.js":"app.js"}
+for folder,suffix,names in (
+    ("css","css","tokens layout components"),
+    ("js","js","api store axis detail shape trace_bar"),
+    ("js/views","js","index image_raw transform_compare batch_stack flatten_mlp fmap_strip logits_bars "
+                     "loss_scalar grad_panel param_delta eval_branch probe_view"),
+):
+    for name in names.split():
+        filename = f"{folder}/{name}.{suffix}"
+        _STATIC_FILES["/"+filename] = filename
+_COMPUTE_LOCK = Lock()
 
 
-def create_server(
-    project_root: Path | str, host: str = "127.0.0.1", port: int = 8765
-) -> ThreadingHTTPServer:
-    """Create a bound server. The caller owns its serving and shutdown lifecycle."""
-    if host != "127.0.0.1":
+def _unique(pairs):
+    result = dict(pairs)
+    if len(result)!=len(pairs):
+        raise ApiError(400,"duplicate_key","JSON 字段不能重复。")
+    return result
+
+
+def create_server(project_root: Path | str, host: str="127.0.0.1", port: int=8765):
+    if host!="127.0.0.1":
         raise ValueError("可视化服务仅支持绑定 127.0.0.1。")
     root = Path(project_root).resolve()
 
     class VizHandler(BaseHTTPRequestHandler):
-        def _send(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
+        def _send(self,status,body,mime):
             self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Type",mime+"; charset=utf-8")
+            self.send_header("Content-Length",str(len(body)))
+            self.send_header("Cache-Control","no-store")
+            self.send_header("X-Content-Type-Options","nosniff")
             self.end_headers()
             self.wfile.write(body)
 
-        def _json(self, status: HTTPStatus, payload: dict) -> None:
-            body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
-            self._send(status, body, "application/json; charset=utf-8")
+        def _json(self,status,payload):
+            data = json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+            self._send(status,data,"application/json")
 
-        def _error(self, status: HTTPStatus, message: str) -> None:
-            self._json(status, {"error": message})
-
-        def _is_local_request(self) -> bool:
-            actual_port = self.server.server_address[1]
-            allowed = {f"127.0.0.1:{actual_port}", f"localhost:{actual_port}"}
-            if actual_port == 80:
-                allowed.update(("127.0.0.1", "localhost"))
-            hosts = self.headers.get_all("Host", [])
-            if len(hosts) == 1 and hosts[0].lower() in allowed:
-                return True
-            self._error(HTTPStatus.FORBIDDEN, "请使用本机服务地址访问。")
-            return False
-
-        def do_GET(self) -> None:
-            if not self._is_local_request():
-                return
-
-            path, _, query = self.path.partition("?")
-            if path in _STATIC_FILES:
-                filename, content_type = _STATIC_FILES[path]
-                try:
-                    body = (_WEB_ROOT / filename).read_bytes()
-                except OSError:
-                    self._error(HTTPStatus.NOT_FOUND, "静态资源不可用。")
-                    return
-                self._send(HTTPStatus.OK, body, content_type)
-            elif path == "/api/state":
-                self._get_state()
-            elif path == "/api/source":
-                self._get_source(query)
-            else:
-                self._error(HTTPStatus.NOT_FOUND, "找不到该地址。")
-
-        def _get_state(self) -> None:
+        def _body(self):
+            if len(self.headers.get_all("Content-Type",[]))!=1 or self.headers.get_content_type()!="application/json":
+                raise ApiError(415,"unsupported_media_type","请提交 JSON 请求体。")
+            lengths = self.headers.get_all("Content-Length",[])
+            if "Transfer-Encoding" in self.headers or len(lengths)!=1 or not lengths[0].isascii() or not lengths[0].isdigit():
+                raise ApiError(400,"bad_request","请求体长度无效。")
+            if len(lengths[0].lstrip("0"))>5 or int(lengths[0].lstrip("0") or 0)>16384:
+                raise ApiError(413,"too_large","请求体过大。")
             try:
-                progress = scan_progress(root)
-                payload = {
-                    **get_catalog(),
-                    "progress": progress,
-                    "recommended_stage_id": progress["recommended_stage_id"],
-                    "generated_at": datetime.now(timezone.utc).isoformat(),
-                }
-            except Exception:
-                _LOG.exception("Could not build visualizer state")
-                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "暂时无法读取管线进度。")
-                return
-            self._json(HTTPStatus.OK, payload)
-
-        def _get_source(self, query: str) -> None:
-            try:
-                params = parse_qs(
-                    query,
-                    keep_blank_values=True,
-                    strict_parsing=True,
-                    errors="strict",
-                    max_num_fields=8,
-                )
-            except ValueError:
-                self._error(HTTPStatus.BAD_REQUEST, "源码查询参数无效。")
-                return
-
-            files = params.get("file", [])
-            if len(files) != 1:
-                self._error(HTTPStatus.BAD_REQUEST, "请提供一个 file 参数。")
-                return
-
-            filename = files[0]
-            parts = filename.split("/")
-            if (
-                len(parts) < 2
-                or "\\" in filename
-                or ":" in filename
-                or any(ord(char) < 32 or ord(char) == 127 for char in filename)
-                or any(not part or part.endswith((".", " ")) for part in parts)
-            ):
-                self._error(HTTPStatus.BAD_REQUEST, "请使用仓库内的相对文件路径。")
-                return
-            if parts[0] not in _SOURCE_DIRECTORIES:
-                self._error(HTTPStatus.FORBIDDEN, "此目录未开放源码读取。")
-                return
-
-            try:
-                target = root.joinpath(*parts).resolve()
-                if not target.is_relative_to(root / parts[0]):
-                    self._error(HTTPStatus.FORBIDDEN, "文件路径超出允许的目录。")
-                    return
-                if not target.is_file():
-                    self._error(HTTPStatus.NOT_FOUND, "找不到指定文件。")
-                    return
-                content = target.read_text(encoding="utf-8-sig")
-            except UnicodeError:
-                self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "该文件无法按 UTF-8 文本读取。")
-                return
-            except (OSError, RuntimeError, ValueError):
-                self._error(HTTPStatus.BAD_REQUEST, "无法读取指定的文件路径。")
-                return
-
-            self._json(
-                HTTPStatus.OK,
-                {"file": filename, "lines": len(content.splitlines()), "content": content},
-            )
-
-        def do_POST(self) -> None:
-            if not self._is_local_request():
-                return
-            if self.path != "/api/probe":
-                self._error(HTTPStatus.NOT_FOUND, "找不到该地址。")
-                return
-            if self.headers.get_content_type() != "application/json":
-                self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "请提交 JSON 请求体。")
-                return
-
-            lengths = self.headers.get_all("Content-Length", [])
-            try:
-                if self.headers.get("Transfer-Encoding") or len(lengths) != 1:
-                    raise ValueError
                 size = int(lengths[0])
-                if size <= 0:
+                raw = self.rfile.read(size)
+                data = json.loads(raw.decode("utf-8"),object_pairs_hook=_unique)
+                if len(raw)!=size or not isinstance(data,dict):
                     raise ValueError
-            except ValueError:
-                self._error(HTTPStatus.BAD_REQUEST, "请求体长度无效。")
-                return
-            if size > _MAX_REQUEST_BYTES:
-                self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "请求体过大。")
-                return
+                return data
+            except (ValueError,RecursionError):
+                raise ApiError(400,"bad_request","请提交有效的 JSON 对象。") from None
 
+        def _post(self):
+            if self.path not in ("/api/trace","/api/probe"):
+                raise ApiError(404,"not_found","找不到该地址。")
+            data = self._body()
+            if not _COMPUTE_LOCK.acquire(timeout=10):
+                raise ApiError(503,"busy","正在计算，请稍后重试。")
             try:
-                request = json.loads(self.rfile.read(size).decode("utf-8"))
-                if not isinstance(request, dict):
-                    raise ValueError
-            except (ValueError, RecursionError):
-                self._error(HTTPStatus.BAD_REQUEST, "请求体必须是有效的 JSON 对象。")
-                return
+                if self.path=="/api/trace":
+                    return trace(root,data)
+                if data.keys()-{"probe_id","mode"}:
+                    raise ApiError(400,"unknown_field","请求含有未知字段。")
+                probe,mode = data.get("probe_id"),data.get("mode","auto")
+                if probe not in list_probe_ids() or mode not in ("auto","learner","solution"):
+                    raise ApiError(400,"bad_request","请检查探针名称与模式。")
+                result = run_probe(probe,mode,root)
+                if not result["ok"] and not result["learner_not_implemented"]:
+                    result["error"] = "探测运行失败，请检查已保存的实现。"
+                return result
+            finally:
+                _COMPUTE_LOCK.release()
 
-            probe_id = request.get("probe_id")
-            mode = request.get("mode", "auto")
-            if not isinstance(probe_id, str) or probe_id not in list_probe_ids():
-                self._error(HTTPStatus.BAD_REQUEST, "未知的探测标识。")
-                return
-            if not isinstance(mode, str) or mode not in _PROBE_MODES:
-                self._error(HTTPStatus.BAD_REQUEST, "探测模式应为 auto、learner 或 solution。")
-                return
+        def _dispatch(self):
+            port = self.server.server_port
+            allowed = {f"localhost:{port}",f"127.0.0.1:{port}"}
+            hosts = self.headers.get_all("Host",[])
+            if len(hosts)!=1 or hosts[0].lower() not in allowed:
+                raise ApiError(403,"forbidden_host","请使用本机服务地址访问。")
+            origins = self.headers.get_all("Origin",[])
+            if origins and (len(origins)!=1 or origins[0] not in {"http://"+h for h in allowed}):
+                raise ApiError(403,"forbidden_origin","仅允许本机页面访问。")
+            if self.command=="POST":
+                return self._json(200,self._post())
+            path,_,query = self.path.partition("?")
+            if path in _STATIC_FILES:
+                target = (_WEB_ROOT/_STATIC_FILES[path]).resolve()
+                if not target.is_relative_to(_WEB_ROOT):
+                    raise ApiError(403,"forbidden_path","静态资源路径无效。")
+                if target.is_file():
+                    mime = {".js":"text/javascript",".html":"text/html",".css":"text/css"}[target.suffix]
+                    return self._send(200,target.read_bytes(),mime)
+            if path=="/api/course":
+                return self._json(200,COURSE)
+            if path=="/api/progress":
+                return self._json(200,get_progress(root))
+            if path=="/api/snippet":
+                try:
+                    q = parse_qs(query,keep_blank_values=True,strict_parsing=True,errors="strict",max_num_fields=2)
+                    if not q.get("ref") or q.keys()-{"ref","revision"} or any(len(v)!=1 for v in q.values()):
+                        raise ValueError
+                except ValueError:
+                    raise ApiError(400,"bad_request","请提供唯一的片段标识。") from None
+                return self._json(200,get_snippet(root,q["ref"][0],q.get("revision",[None])[0]))
+            raise ApiError(404,"not_found","找不到该地址。")
 
+        def do_GET(self):
             try:
-                # Learner modules may be reloaded during a probe. Serialize those calls.
-                with _PROBE_LOCK:
-                    result = run_probe(probe_id, mode, root)
-                body = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                self._dispatch()
+            except ApiError as exc:
+                self._json(exc.status,exc.payload)
+            except ConnectionError:
+                pass
             except Exception:
-                _LOG.exception("Probe failed for %s in %s mode", probe_id, mode)
-                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "探测服务暂时无法返回结果。")
-                return
-            self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
+                logging.exception("Visualizer request failed")
+                self._json(500,dict(code="internal_error",error="服务暂时无法返回结果。"))
 
-    return ThreadingHTTPServer((host, port), VizHandler)
+        do_POST = do_GET
+
+    return ThreadingHTTPServer((host,port),VizHandler)
