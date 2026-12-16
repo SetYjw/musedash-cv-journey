@@ -2,7 +2,7 @@
 
 这份路线图按 **每周 6–10 小时** 设计，采用**“极简地基 → 阶梯式项目落地”**的策略：每个 CV / PyTorch 概念都不空讲公式，而是学完立刻写进 Muse Dash V1 项目里看到效果。
 
-> **学习铁律**：遇到 `# TODO(Learner)` 时先自己思考并查文档写 15–20 分钟；每个脚手架文件底部都带了自测命令，跑出 `[PASS]` 再进入下一关。实在卡壳时再打开 `solutions/` 对应文件对照，切忌直接整文件复制粘贴。
+> **学习铁律**：遇到 `# TODO(Learner)` 时先自己思考并查文档写 15–20 分钟；每个脚手架文件底部都带了自测命令，跑出 `[PASS]` 表示当前代码检查通过，再用每周末的“过关自问清单”检验是否真正理解。如果对数据管线流向、对象持有关系或某一行“为什么这样写”感到混乱，可随时启动本地交互可视化台 `python scripts/viz_pipeline.py` 与 VS Code 并排对照，或翻阅 [docs/05_PYTORCH_CONCEPT_MAP.md](05_PYTORCH_CONCEPT_MAP.md)；实在卡壳再对照 `solutions/`。
 
 ---
 
@@ -15,7 +15,7 @@
 - **Day 1–2（约 3 小时）：手搓线性回归与反向传播**
   - 打开文件：`labs/01_tensor_and_autograd.ipynb`（推荐上传到 Google Colab 或在本地 VS Code Jupyter 运行）
   - 动手任务：填完 Notebook 中 3 个 `# TODO(Learner)` 并跑通紧随其后的 `assert` 自测单元：
-    1. 张量形状变换（`view / reshape / permute`）与 GPU 搬运；
+    1. 张量轴置换（`permute`）、数值缩放与设备搬运（`to(device)`）；
     2. 不依赖 `nn.Linear`，纯手写前向计算、MSE 损失、`loss.backward()`、`with torch.no_grad():` 参数更新与 `grad.zero_()`；
     3. 改用 `nn.Linear` + `torch.optim.SGD` 重写同一逻辑，对比两者等价性。
   - 参考答案：`solutions/labs/01_tensor_and_autograd_solution.ipynb`
@@ -51,7 +51,7 @@
   - 动手任务：
     1. 手动推导 `Conv2d(in_c, out_c, kernel_size=3, padding=1)` + `MaxPool2d(2)` 每一步输出的特征图尺寸；
     2. 填完 3 层轻量 CNN 的 `# TODO(Learner)`，在 CIFAR-10 上跑出基线准确率；
-    3. 可视化第一层卷积核输出的特征图（Feature Map），直观感受“边缘/颜色检测器”是怎么工作的。
+    3. 可视化 Stage 1 输出的特征激活图（Feature Map），直观感受卷积层对图像局部区域的响应分布。
   - 参考答案：`solutions/labs/03_cnn_cifar10_visual_solution.ipynb`
 
 - **Day 3（约 2 小时）：V0 游戏设置 + ROI 标定 + I/O 链路测速**

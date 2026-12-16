@@ -93,7 +93,7 @@ class ExperimentLogger:
             print(f"[Logger] 未知日志后端 '{self.requested_backend}'，使用本地 JSONL 日志。")
 
     def log_metrics(self, metrics: dict[str, float | int], step: int | None = None) -> None:
-        """记录标量指标（如 loss、acc、macro_f1、lr）。"""
+        """记录标量指标（始终先写本地 JSONL；远程上报异常时优雅降级，绝不中断训练）。"""
         record: dict[str, Any] = {
             "timestamp": datetime.now().isoformat(timespec="seconds"),
             "step": step,
@@ -102,31 +102,35 @@ class ExperimentLogger:
         with self.metrics_file.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
-        if self.active_backend == "wandb" and self._remote_module is not None:
-            self._remote_module.log(metrics, step=step)
-        elif self.active_backend == "swanlab" and self._remote_module is not None:
-            self._remote_module.log(metrics, step=step)
+        if self.active_backend in ("wandb", "swanlab") and self._remote_module is not None:
+            try:
+                self._remote_module.log(metrics, step=step)
+            except Exception as exc:
+                print(f"[Logger] 远程指标上报失败（{exc}），后续自动降级为纯本地 JSONL。")
+                self.active_backend = "none"
 
     def log_image(self, key: str, image_path: str | Path, caption: str = "", step: int | None = None) -> None:
-        """上报混淆矩阵或错例拼图等图像产物。"""
+        """上报混淆矩阵或错例拼图等图像产物（失败时降级，不影响训练）。"""
         img_path = Path(image_path)
         if not img_path.exists():
             return
 
-        if self.active_backend == "wandb" and self._remote_module is not None:
-            self._remote_module.log(
-                {key: self._remote_module.Image(str(img_path), caption=caption)},
-                step=step,
-            )
-        elif self.active_backend == "swanlab" and self._remote_module is not None:
-            self._remote_module.log(
-                {key: self._remote_module.Image(str(img_path), caption=caption)},
-                step=step,
-            )
+        if self.active_backend in ("wandb", "swanlab") and self._remote_module is not None:
+            try:
+                self._remote_module.log(
+                    {key: self._remote_module.Image(str(img_path), caption=caption)},
+                    step=step,
+                )
+            except Exception as exc:
+                print(f"[Logger] 远程图片上报失败（{exc}），后续自动降级为纯本地 JSONL。")
+                self.active_backend = "none"
 
     def finish(self) -> None:
-        """结束远程实验会话并刷新缓冲。"""
-        if self.active_backend == "wandb" and self._remote_module is not None:
-            self._remote_module.finish()
-        elif self.active_backend == "swanlab" and self._remote_module is not None:
-            self._remote_module.finish()
+        """结束远程实验会话并刷新缓冲（捕获异常避免掩盖训练主流程状态）。"""
+        if self.active_backend in ("wandb", "swanlab") and self._remote_module is not None:
+            try:
+                self._remote_module.finish()
+            except Exception as exc:
+                print(f"[Logger] 远程会话关闭异常（可忽略）: {exc}")
+            finally:
+                self.active_backend = "none"

@@ -140,6 +140,24 @@ def run_ai_loop(
         from src.data.transforms import build_eval_transform
         from src.models.simple_cnn import build_model
 
+    # 实机模式安全前置校验：拒绝在无有效权重、--mock 或按键冲突时发送真实键盘事件
+    upper_key = str(capture_cfg["input"]["upper_key"]).lower().strip()
+    lower_key = str(capture_cfg["input"]["lower_key"]).lower().strip()
+    stop_key = str(capture_cfg["input"].get("emergency_stop_key", "f12")).lower().strip()
+    if upper_key == lower_key:
+        raise ValueError(f"上下轨按键不能相同，当前均为 '{upper_key}'")
+    if stop_key in (upper_key, lower_key):
+        raise ValueError(f"急停键 '{stop_key}' 不能与游戏轨道按键冲突！")
+
+    if not dry_run:
+        if use_mock_capture:
+            raise ValueError("安全保护：--mock 合成画面模式仅允许配合 --dry-run 使用，禁止发送真实按键！")
+        if not checkpoint_path or not Path(checkpoint_path).exists():
+            raise FileNotFoundError(
+                "安全保护：实机按键模式必须提供已训练好的 --checkpoint 权重文件！"
+                "如仅需链路观察，请加 --dry-run 参数。"
+            )
+
     device = torch.device(device_override or ("cuda" if torch.cuda.is_available() else "cpu"))
     image_size = int(train_cfg["data"]["image_size"])
     class_names = tuple(train_cfg["data"].get("class_names", CLASS_NAMES))
@@ -152,7 +170,7 @@ def run_ai_loop(
             f"(epoch={meta['epoch']}, best_metric={meta['best_metric']:.4f})"
         )
     else:
-        print("[RunAI] 警告：未提供有效 checkpoint，将使用随机初始化权重（仅适合链路测试）！")
+        print("[RunAI] 提示：Dry-run 观察模式未加载权重，当前使用随机初始化参数（仅适合链路验证）。")
 
     eval_tf = build_eval_transform(image_size=image_size)
     upper_roi = ROIBox.from_dict(capture_cfg["roi"]["upper"])
@@ -171,7 +189,6 @@ def run_ai_loop(
     win_cfg = capture_cfg["window"]
     target_fps = max(1.0, float(win_cfg.get("target_fps", 60)))
     frame_budget_s = 1.0 / target_fps
-    stop_key = str(capture_cfg["input"].get("emergency_stop_key", "f12"))
 
     capture = (
         MockCaptureProvider(
@@ -183,11 +200,13 @@ def run_ai_loop(
             title_keyword=win_cfg["title_keyword"],
             expected_width=int(win_cfg["expected_width"]),
             expected_height=int(win_cfg["expected_height"]),
+            allow_fallback=dry_run,
         )
     )
 
     driver = InputDriver(dry_run=dry_run)
-    emergency = EmergencyStopMonitor(stop_key=stop_key, on_trigger=driver.release_all)
+    # 急停回调直接调用 driver.emergency_stop()，原子禁发并释放所有键，防止主线程急停后“补刀”
+    emergency = EmergencyStopMonitor(stop_key=stop_key, on_trigger=driver.emergency_stop)
 
     if show_gui:
         import cv2
@@ -204,18 +223,34 @@ def run_ai_loop(
     total_actions = 0
     loop_times_ms: list[float] = []
     inf_times_ms: list[float] = []
+    warned_unfocused = False
 
     emergency.start()
     try:
-        while not emergency.triggered:
+        while not emergency.triggered and not driver.stopped:
             t_loop_start = time.perf_counter()
 
             frame_bgr, ts_ms = capture.grab()
             perc = perception.predict(frame_bgr)
-            actions = controller.decide(perc, ts_ms)
-            if not actions.is_empty():
-                driver.execute(actions)
-                total_actions += len(actions.actions)
+
+            # 实机模式下，若玩家切出了 Muse Dash 窗口（失焦），立即释放长按并暂停发键
+            if not dry_run and not capture.is_window_foreground():
+                if not warned_unfocused:
+                    print("[RunAI] 检测到 Muse Dash 窗口未处于前台，已暂停发送按键并释放长按（切回游戏自动恢复）。")
+                    warned_unfocused = True
+                rel = controller.reset()
+                if not rel.is_empty():
+                    driver.execute(rel)
+                driver.release_all()
+                actions = KeyActions()
+            else:
+                if warned_unfocused:
+                    print("[RunAI] Muse Dash 已回到前台，恢复实机控制。")
+                    warned_unfocused = False
+                actions = controller.decide(perc, ts_ms)
+                if not actions.is_empty() and not emergency.triggered:
+                    driver.execute(actions)
+                    total_actions += len(actions.actions)
 
             loop_ms = (time.perf_counter() - t_loop_start) * 1000.0
             loop_times_ms.append(loop_ms)

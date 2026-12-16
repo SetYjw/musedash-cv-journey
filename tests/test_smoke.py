@@ -160,15 +160,54 @@ def test_interfaces_roi_controller_and_dry_run_driver() -> None:
     act_dodge = ctrl.decide(gear_res, 1500.0)
     assert len(act_dodge.actions) == 1 and act_dodge.actions[0].key == "j" and act_dodge.actions[0].action == "tap"
 
-    # 3. InputDriver dry-run 与 reset 安全释放
+    # 3. InputDriver dry-run、代次防竞态与急停闩锁
+    import time
+
     ctrl.decide(hold_res, 1600.0)
     with InputDriver(dry_run=True) as driver:
+        # 3a. tap -> press：旧 tap 定时器到点绝不能误放后来接管的 hold 长按
+        driver.tap("f", duration_ms=25.0)
+        driver.press("f")
+        time.sleep(0.05)
+        assert "f" in driver.pressed_keys, "旧 tap 定时器误释放了后续 press 长按！"
+        driver.release("f")
+        assert "f" not in driver.pressed_keys
+
+        # 3b. reset 释放挂起长按
         driver.press("j")
         assert "j" in driver.pressed_keys
         rel_on_reset = ctrl.reset()
         assert any(a.action == "release" and a.key == "j" for a in rel_on_reset.actions)
         driver.execute(rel_on_reset)
         assert "j" not in driver.pressed_keys
+
+        # 3c. emergency_stop 原子急停闩锁：触发后立刻松键且禁止再发出任何按键
+        driver.press("f")
+        driver.emergency_stop()
+        assert driver.stopped and not driver.pressed_keys
+        driver.press("f")
+        driver.tap("j", duration_ms=10.0)
+        assert not driver.pressed_keys, "急停触发后仍发出了新按键！"
+
+    # 4. V1RuleController 进阶安全边界：consecutive_confirm_frames=2 时长按维持不误松、宽容期不误发同轨 tap
+    ctrl2 = V1RuleController(
+        upper_key="f",
+        lower_key="j",
+        confidence_threshold=0.65,
+        consecutive_confirm_frames=2,
+        hold_release_grace_frames=2,
+    )
+    h_pred = PerceptionResult(upper=_make_pred("hold", 0.9), lower=_make_pred("empty", 0.9))
+    low_pred = PerceptionResult(upper=_make_pred("hold", 0.4), lower=_make_pred("empty", 0.9))
+    hit_same = PerceptionResult(upper=_make_pred("hit", 0.95), lower=_make_pred("empty", 0.9))
+    assert ctrl2.decide(h_pred, 100.0).is_empty()  # 第 1 帧待确认
+    start_act = ctrl2.decide(h_pred, 120.0)        # 第 2 帧确认起按
+    assert len(start_act.actions) == 1 and start_act.actions[0].action == "press"
+    # 偶发 1 帧低置信度 + 紧接 1 帧高置信度 hold -> 必须保持长按，绝不松手！
+    assert ctrl2.decide(low_pred, 140.0).is_empty()
+    assert ctrl2.decide(h_pred, 160.0).is_empty()
+    # 长按期间哪怕出现单帧 hit 误判，宽容期内也绝不发同轨 tap
+    assert ctrl2.decide(hit_same, 180.0).is_empty()
 
 
 def test_experiment_logger_offline_fallback() -> None:
@@ -215,6 +254,13 @@ def test_pack_dataset_and_zip_layout() -> None:
             assert len(names) == 40
             assert any(n.startswith("train/empty/") for n in names)
             assert any(n.startswith("val/gear/") for n in names)
+
+        # 安全保护：output_dir 与 input_dir 重叠时必须拒绝且不删除源标注
+        try:
+            pack_mod.pack_dataset(input_dir=labeled, output_dir=labeled, zip_path=zip_path)
+            raise AssertionError("应拒绝 input_dir == output_dir")
+        except ValueError:
+            assert (labeled / "empty").exists()
 
 
 def test_scaffolds_have_todos_and_matching_solutions() -> None:
@@ -269,6 +315,7 @@ def test_docs_exist_and_no_broken_relative_links() -> None:
         "02_COLAB_REMOTE_WORKFLOW.md",
         "03_V0_DATA_COLLECTION_GUIDE.md",
         "04_DEBUG_AND_ITERATION.md",
+        "05_PYTORCH_CONCEPT_MAP.md",
     ]
     link_pattern = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 
@@ -285,11 +332,12 @@ def test_docs_exist_and_no_broken_relative_links() -> None:
             assert target.exists(), f"文档 {doc_name} 存在断链: {raw_link} -> {target}"
 
 
-def test_solution_pytorch_pipeline_end_to_end() -> bool:
+def test_solution_pytorch_pipeline_end_to_end() -> None:
     if not HAS_TORCH:
         if HAS_PYTEST:
             pytest.skip("当前环境尚未安装 PyTorch，安装后运行 pytest 将自动执行完整深度学习冒烟测试。")
-        return False
+        print("[SKIP] 未检测到 PyTorch，跳过深度学习冒烟测试。")
+        return
 
     import torch
     from torch.utils.data import DataLoader
@@ -366,7 +414,6 @@ def test_solution_pytorch_pipeline_end_to_end() -> bool:
         eval_tf = build_eval_transform(64)
         sample = Image.fromarray(np.zeros((64, 64, 3), dtype=np.uint8))
         assert torch.allclose(eval_tf(sample), eval_tf(sample))
-    return True
 
 
 if __name__ == "__main__":
@@ -380,14 +427,7 @@ if __name__ == "__main__":
         test_docs_exist_and_no_broken_relative_links,
         test_solution_pytorch_pipeline_end_to_end,
     ]
-    passed = 0
-    skipped = 0
     for fn in test_fns:
-        res = fn()
-        if res is False:
-            skipped += 1
-            print(f"[SKIP] {fn.__name__} (需安装 PyTorch/torchvision 后执行)")
-        else:
-            passed += 1
-            print(f"[PASS] {fn.__name__}")
-    print(f"\nSmoke test summary: {passed} passed, {skipped} skipped.")
+        fn()
+        print(f"[PASS] {fn.__name__}")
+    print("\nSmoke test run completed.")

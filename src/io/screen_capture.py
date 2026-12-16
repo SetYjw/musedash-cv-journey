@@ -1,11 +1,11 @@
 """Windows 局部窗口低延迟截屏封装。
 
-默认采用 `mss`（纯跨平台接口、零编译依赖、在 1280x720 局部抓取下可稳定达到 60+ FPS）。
-同时通过纯 ctypes 调用 Windows User32 API 自动定位 Muse Dash 窗口客户区（去掉标题栏和边框）。
-
-备选后端说明（V2 才需要考虑）：
-- 若未来希望追求 120-240 FPS 极低延迟桌面捕获，可安装 `dxcam`（基于 DXGI Desktop Duplication），
-  然后继承 `CaptureProvider` 实现新的采集类即可，上层感知与控制代码无需任何修改。
+设计说明（为什么这样写）：
+1. 在初始化 `mss` 之前就先启用进程级 DPI 感知，防止 Windows 125%/150% 缩放造成截屏坐标整体偏移。
+2. 保留游戏窗口句柄（`hwnd`），提供 `is_window_foreground()` 检查：
+   因为 `SendInput` 会发往当前前台窗口，一旦玩家 Alt-Tab 切出游戏，实机控制必须立刻停发按键！
+3. 默认采用 `mss`（零编译依赖，1280x720 局部抓取稳定 60+ FPS）。
+   未来 V2 若追求 120-240 FPS，可基于 `CaptureProvider` 接口无缝新增 `dxcam` 实现。
 """
 
 from __future__ import annotations
@@ -20,6 +20,24 @@ import numpy as np
 
 from src.interfaces import CaptureProvider
 
+_DPI_INITIALIZED = False
+
+
+def ensure_windows_dpi_awareness() -> None:
+    """在创建任何截屏或窗口对象前启用 Windows DPI 感知，确保物理像素坐标一致。"""
+    global _DPI_INITIALIZED
+    if _DPI_INITIALIZED or sys.platform != "win32":
+        return
+    try:
+        # 2 = PROCESS_PER_MONITOR_DPI_AWARE
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+    _DPI_INITIALIZED = True
+
 
 @dataclass(frozen=True)
 class WindowRect:
@@ -27,6 +45,7 @@ class WindowRect:
     top: int
     width: int
     height: int
+    hwnd: int = 0
 
     def to_mss_monitor(self) -> dict[str, int]:
         return {
@@ -42,16 +61,8 @@ def find_window_client_rect(title_keyword: str) -> WindowRect | None:
     if sys.platform != "win32":
         return None
 
+    ensure_windows_dpi_awareness()
     user32 = ctypes.windll.user32
-
-    # 开启 Per-Monitor DPI 感知，避免 Windows 缩放（125%/150%）导致截图偏移
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
-    except Exception:
-        try:
-            user32.SetProcessDPIAware()
-        except Exception:
-            pass
 
     class RECT(ctypes.Structure):
         _fields_ = [
@@ -78,7 +89,7 @@ def find_window_client_rect(title_keyword: str) -> WindowRect | None:
         buf = ctypes.create_unicode_buffer(length + 1)
         user32.GetWindowTextW(hwnd, buf, length + 1)
         if keyword_lower in buf.value.lower():
-            matched_hwnd.append(hwnd)
+            matched_hwnd.append(int(hwnd))
             return False
         return True
 
@@ -100,7 +111,7 @@ def find_window_client_rect(title_keyword: str) -> WindowRect | None:
     if width <= 0 or height <= 0:
         return None
 
-    return WindowRect(left=int(pt.x), top=int(pt.y), width=width, height=height)
+    return WindowRect(left=int(pt.x), top=int(pt.y), width=width, height=height, hwnd=hwnd)
 
 
 class WindowScreenCapture(CaptureProvider):
@@ -112,13 +123,19 @@ class WindowScreenCapture(CaptureProvider):
         expected_width: int = 1280,
         expected_height: int = 720,
         fallback_region: WindowRect | None = None,
+        allow_fallback: bool = True,
     ) -> None:
         self.title_keyword = title_keyword
         self.expected_width = expected_width
         self.expected_height = expected_height
         self._fallback_region = fallback_region
+        self.allow_fallback = allow_fallback
         self._sct: Any = None
         self._region: WindowRect | None = None
+        self.found_target_window: bool = False
+
+        # 先设定 DPI 感知，再初始化 mss，确保屏幕坐标与窗口客户区坐标在同一像素系下
+        ensure_windows_dpi_awareness()
 
         try:
             import mss  # type: ignore
@@ -132,9 +149,10 @@ class WindowScreenCapture(CaptureProvider):
         self.refresh_window_region()
 
     def refresh_window_region(self) -> WindowRect:
-        """重新查找游戏窗口客户区；未找到时回退到 fallback 或主屏左上角。"""
+        """重新查找游戏窗口客户区；未找到时按 allow_fallback 决定回退或报错。"""
         rect = find_window_client_rect(self.title_keyword)
         if rect is not None:
+            self.found_target_window = True
             if rect.width != self.expected_width or rect.height != self.expected_height:
                 print(
                     f"[Capture] 警告：检测到窗口 '{self.title_keyword}' 客户区尺寸为 "
@@ -144,16 +162,30 @@ class WindowScreenCapture(CaptureProvider):
             self._region = rect
             return rect
 
+        self.found_target_window = False
+        if not self.allow_fallback:
+            raise RuntimeError(
+                f"未找到标题包含 '{self.title_keyword}' 的可见游戏窗口！"
+                "请先启动 Muse Dash（1280x720 窗口化）后再开启实机控制模式。"
+            )
+
         if self._fallback_region is not None:
             self._region = self._fallback_region
             return self._region
 
         print(
             f"[Capture] 未找到标题包含 '{self.title_keyword}' 的可见窗口，"
-            f"将回退截取屏幕左上角 {self.expected_width}x{self.expected_height} 区域用于预览。"
+            f"将回退截取屏幕左上角 {self.expected_width}x{self.expected_height} 区域用于观察预览。"
         )
-        self._region = WindowRect(0, 0, self.expected_width, self.expected_height)
+        self._region = WindowRect(0, 0, self.expected_width, self.expected_height, hwnd=0)
         return self._region
+
+    def is_window_foreground(self) -> bool:
+        """检查目标游戏窗口当前是否处于前台获焦状态（实机按键安全护栏）。"""
+        if sys.platform != "win32" or self._region is None or self._region.hwnd == 0:
+            return False
+        fg = int(ctypes.windll.user32.GetForegroundWindow())
+        return fg == self._region.hwnd
 
     @property
     def region(self) -> WindowRect:
@@ -184,6 +216,9 @@ class MockCaptureProvider(CaptureProvider):
         self.height = height
         self._rng = np.random.default_rng(seed)
         self._step = 0
+
+    def is_window_foreground(self) -> bool:
+        return False
 
     def grab(self) -> tuple[np.ndarray, float]:
         frame = self._rng.integers(0, 255, size=(self.height, self.width, 3), dtype=np.uint8)

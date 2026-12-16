@@ -1,19 +1,27 @@
 """[教学脚手架] Muse Dash V1 轻量 4 分类 CNN 与可选预训练骨干封装。
 
-本文件学习目标：
-1. 亲手用 `nn.Conv2d -> nn.BatchNorm2d -> nn.ReLU -> nn.MaxPool2d` 搭建 3-4 层卷积特征提取器。
-2. 理解 `nn.AdaptiveAvgPool2d((1, 1))` 如何把任意空间尺寸特征图压成固定维度，彻底告别手算 Flatten 维度报错。
-3. 学会通过统一工厂函数 `build_model(model_cfg)` 在自研轻量 CNN 与 torchvision 骨干之间一键切换。
+【它在全局中的角色】
+- 接收预处理好的判定窗张量 `(B, 3, 64, 64)`，输出 4 个未归一化的类别原始得分 `logits (B, 4)`：
+  第 0/1/2/3 列分别对应 `empty / hit / gear / hold`。
+- 整体结构分为清晰的三段，刚好接上 Lab 03：
+  1. `self.features`（4 个 ConvBlock）：逐层提取颜色/边缘 → 局部纹理 → 音符/齿轮形状特征；
+  2. `self.pool`（`AdaptiveAvgPool2d((1, 1))`）：把每个通道的 `4×4` 空间特征图压成 1 个全局代表值；
+  3. `self.classifier`（`Flatten → Dropout → Linear`）：根据 256 个特征值投票打出 4 个类别得分。
 
-张量维度演进参考（假设输入 image_size=64, base_channels=32）：
+【为什么这样写（2 个常见疑问先解惑）】
+1. 为什么 `Conv2d` 后紧跟 `BatchNorm2d` 时要设 `bias=False`？
+   - BatchNorm 会先减去该通道的均值，卷积加的常数偏置 `bias` 在减均值时会被直接消掉；而且 BN 自己带可学习的偏移参数 `beta`，留着卷积 bias 纯属冗余。
+2. 为什么最后一层不加 `Softmax`？
+   - 训练用的 `nn.CrossEntropyLoss()` 内部已经把 `LogSoftmax + NLLLoss` 合并计算（数值更稳定）；若模型再加 Softmax 会导致“概率再算一次 Softmax”，训练发散！推理需要概率时，由 `evaluator.py` 显式调用 `torch.softmax(logits, dim=-1)`。
+
+张量维度演进参考（输入 image_size=64, base_channels=32）：
 - Input        : (B, 3,   64, 64)
-- Stage 1 Conv : (B, 32,  32, 32)   # Conv(3->32, k=3, p=1) + BN + ReLU + MaxPool(2)
-- Stage 2 Conv : (B, 64,  16, 16)   # Conv(32->64, k=3, p=1) + BN + ReLU + MaxPool(2)
-- Stage 3 Conv : (B, 128, 8,  8)    # Conv(64->128, k=3, p=1) + BN + ReLU + MaxPool(2)
-- Stage 4 Conv : (B, 256, 4,  4)    # Conv(128->256, k=3, p=1) + BN + ReLU + MaxPool(2)
+- Stage 1 输出 : (B, 32,  32, 32)   # Conv(3->32, k=3, p=1) 保持尺寸 + BN + ReLU + MaxPool(2) 减半
+- Stage 2 输出 : (B, 64,  16, 16)
+- Stage 3 输出 : (B, 128, 8,  8)
+- Stage 4 输出 : (B, 256, 4,  4)
 - Global Pool  : (B, 256, 1,  1)    # AdaptiveAvgPool2d((1, 1))
-- Flatten      : (B, 256)
-- Classifier   : (B, 4)             # Dropout -> Linear(256, 4) 输出未经过 softmax 的 logits
+- Classifier   : (B, 4)             # Flatten -> Dropout -> Linear(256, 4)
 
 自测方式（填完 TODO 后运行）：
     python -m src.models.simple_cnn
@@ -36,7 +44,6 @@ class ConvBlock(nn.Module):
         super().__init__()
         # TODO(Learner): 定义 self.block = nn.Sequential(...)
         #   - nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False)
-        #     （后面紧跟 BatchNorm2d 时 Conv 的 bias 是冗余的，因此设 bias=False）
         #   - nn.BatchNorm2d(out_channels)
         #   - nn.ReLU(inplace=True)
         #   - nn.MaxPool2d(kernel_size=2, stride=2)
@@ -49,7 +56,7 @@ class ConvBlock(nn.Module):
 
 
 class SimpleMuseDashCNN(nn.Module):
-    """V1 轻量 4 分类卷积神经网络（参数量 < 450K，RTX 4080 单帧推理 < 1ms）。"""
+    """V1 轻量 4 分类卷积神经网络（4 层卷积 + 全局平均池化，轻巧快速）。"""
 
     def __init__(
         self,
@@ -75,7 +82,7 @@ class SimpleMuseDashCNN(nn.Module):
         raise NotImplementedError("TODO(Learner): 请完成 SimpleMuseDashCNN.__init__()")
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """前向传播，输出原始 logits（注意：不要在这里加 Softmax，因为 CrossEntropyLoss 内部自带 LogSoftmax！）。
+        """前向传播，输出未经过 Softmax 的原始 logits。
 
         Shape Hint:
             输入 x: (B, 3, H, W)
@@ -88,10 +95,8 @@ class SimpleMuseDashCNN(nn.Module):
 def build_model(model_cfg: dict[str, Any], num_classes: int = 4) -> nn.Module:
     """根据 YAML model 配置构建模型。
 
-    支持：
-    - simple_cnn: 本文件手搓轻量 CNN（默认）
-    - resnet18: torchvision 预训练微调对照实验
-    - mobilenet_v3_small: torchvision 极轻量移动端骨干
+    - simple_cnn: 本文件手搓轻量 CNN（默认，优先学懂这个！）
+    - resnet18 / mobilenet_v3_small: 迁移学习对照实验（保留预训练特征提取器，仅替换最后输出头为 4 类）
     """
     arch = str(model_cfg.get("arch", "simple_cnn")).lower().strip()
     pretrained = bool(model_cfg.get("pretrained", False))
@@ -105,7 +110,6 @@ def build_model(model_cfg: dict[str, Any], num_classes: int = 4) -> nn.Module:
             dropout=dropout,
         )
 
-    # 以下为可选的 torchvision 预训练骨干（已写全，供你在学会手搓 CNN 后做迁移学习对比）
     from torchvision import models
 
     if arch == "resnet18":
@@ -127,14 +131,22 @@ def build_model(model_cfg: dict[str, Any], num_classes: int = 4) -> nn.Module:
 
 def _self_test() -> None:
     model = SimpleMuseDashCNN(num_classes=4, base_channels=32, dropout=0.2)
-    x = torch.randn(2, 3, 64, 64)
-    logits = model(x)
-    assert logits.shape == (2, 4), f"期望输出形状 (2, 4)，实际 {tuple(logits.shape)}"
-    # 验证自适应池化也能兼容 96x96 输入
-    logits_96 = model(torch.randn(2, 3, 96, 96))
-    assert logits_96.shape == (2, 4), f"期望兼容 96x96 输入，实际 {tuple(logits_96.shape)}"
+    model.eval()
+    with torch.inference_mode():
+        x64 = torch.randn(2, 3, 64, 64)
+        # 1. 先检查 4 层卷积+池化后的中间特征图尺寸，避免漏写池化被 AdaptiveAvgPool2d 掩盖
+        feat = model.features(x64)
+        assert feat.shape == (2, 256, 4, 4), (
+            f"期望 features 输出 (2, 256, 4, 4)，实际 {tuple(feat.shape)}，请检查 4 个 ConvBlock 与 MaxPool2d"
+        )
+        # 2. 检查 64x64 与 96x96 最终 logits 输出形状
+        logits64 = model(x64)
+        logits96 = model(torch.randn(2, 3, 96, 96))
+        assert logits64.shape == (2, 4), f"期望输出形状 (2, 4)，实际 {tuple(logits64.shape)}"
+        assert logits96.shape == (2, 4), f"期望兼容 96x96 输入，实际 {tuple(logits96.shape)}"
+
     num_params = sum(p.numel() for p in model.parameters())
-    print(f"[PASS] src/models/simple_cnn.py 自测通过！模型参数量: {num_params:,}")
+    print(f"[PASS] src/models/simple_cnn.py 中间特征与输出维度自测通过！参数量: {num_params:,}")
 
 
 if __name__ == "__main__":

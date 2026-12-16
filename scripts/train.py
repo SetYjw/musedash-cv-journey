@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import random
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -67,11 +68,27 @@ def _load_training_modules(use_solution: bool) -> dict[str, Any]:
     }
 
 
+def _sync_artifacts_to_dir(output_dir: Path, sync_dir: Path, sync_best: bool) -> None:
+    """将核心断点与指标原子同步到持久目录（如 Colab Google Drive），防止训练中途断连丢进度。"""
+    sync_dir.mkdir(parents=True, exist_ok=True)
+    files = ["last.pth", "metrics.jsonl"]
+    if sync_best:
+        files.extend(["best.pth", "confusion_matrix_best.png"])
+    for fname in files:
+        src = output_dir / fname
+        if src.exists():
+            dst = sync_dir / fname
+            tmp = dst.with_suffix(dst.suffix + ".tmp")
+            shutil.copy2(src, tmp)
+            tmp.replace(dst)
+
+
 def run_training(
     cfg: dict[str, Any],
     use_solution: bool = False,
     resume: bool = False,
     device_override: str = "",
+    sync_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """核心训练流程函数（同时供 CLI 与测试套件调用）。"""
     set_seed(int(cfg.get("seed", 42)))
@@ -255,7 +272,6 @@ def run_training(
                 "val_macro_f1": val_stats["val_macro_f1"],
             }
             history.append(row)
-            logger.log_metrics(row, step=epoch)
 
             is_best = current_score > best_metric
             if is_best:
@@ -287,8 +303,8 @@ def run_training(
                     scaler=scaler,
                     extra={"per_class": best_eval["per_class"]},
                 )
-                logger.log_image("val/confusion_matrix", cm_path, caption=f"Epoch {epoch}", step=epoch)
 
+            # 优先落盘本地 Checkpoint，再上报远程看板与同步 Drive，确保断网/异常也不丢进度
             save_checkpoint(
                 last_ckpt_path,
                 model=model,
@@ -310,6 +326,15 @@ def run_training(
                     scheduler=scheduler,
                     scaler=scaler,
                 )
+
+            logger.log_metrics(row, step=epoch)
+            if is_best:
+                logger.log_image("val/confusion_matrix", cm_path, caption=f"Epoch {epoch}", step=epoch)
+            if sync_dir:
+                try:
+                    _sync_artifacts_to_dir(output_dir, Path(sync_dir), sync_best=is_best)
+                except Exception as exc:
+                    print(f"[Train] 警告：同步断点到 {sync_dir} 失败（{exc}），本地权重仍已保存。")
 
             mark = " *BEST*" if is_best else ""
             print(
@@ -345,6 +370,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--train-dir", type=str, default="", help="覆盖配置中的训练集目录（如 /content/data/train）")
     parser.add_argument("--val-dir", type=str, default="", help="覆盖配置中的验证集目录（如 /content/data/val）")
     parser.add_argument("--output-dir", type=str, default="", help="覆盖 Checkpoint 输出目录")
+    parser.add_argument(
+        "--sync-dir",
+        type=str,
+        default="",
+        help="可选：每个 Epoch 结束后同步 last.pth/best.pth 的持久化目录（如 Colab Drive 路径）",
+    )
     parser.add_argument("--log-backend", type=str, default="", help="覆盖日志后端：none | wandb | swanlab")
     parser.add_argument("--device", type=str, default="", help="手动指定设备：cpu | cuda")
     return parser.parse_args()
@@ -372,6 +403,7 @@ def main() -> None:
             use_solution=args.use_solution,
             resume=args.resume,
             device_override=args.device,
+            sync_dir=args.sync_dir or None,
         )
     except NotImplementedError as exc:
         print("\n" + "!" * 72)
