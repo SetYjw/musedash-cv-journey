@@ -158,7 +158,8 @@ def stage(key, task_group, label, subtitle, classes, english, epochs, batches, l
     titles = [dataset+" 原图", "按下标取样", "像素变换", "组装一个批次", model+" 前向传播",
               "分类头的原始得分", "加权交叉熵" if game else "交叉熵损失", "反向传播", "AdamW 更新", "独立验证批"]
     text = [
-        (f"先看一张{dataset}，找出能帮助分类的像素线索。",
+        ("数据集里的一张图：28 × 28 个整数，每个数是一个像素的亮度。" if gray else
+         f"{dataset}里的一张图：每个像素存红、绿、蓝三个整数。",
          "每个格子只存一个亮度值，范围为 0 到 255。" if gray else "每个像素按红、绿、蓝顺序保存三个整数。",
          "移动指针，查看像素坐标与原始数值", "核对训练目录与类别子目录。" if game else "找到训练集的读取位置。",
          "彩色图像的通道顺序决定颜色，读取时先核对 RGB。" if not gray else "黑色对应 0，白色对应 255。此时还没有批次维。",

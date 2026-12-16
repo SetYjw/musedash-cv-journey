@@ -1,1 +1,3702 @@
-{"schema_version":3,"dim_roles":{"batch":{"symbol":"B","label":"批次","semantic_color":true},"channel":{"symbol":"C","label":"通道","semantic_color":true},"height":{"symbol":"H","label":"高","semantic_color":true},"width":{"symbol":"W","label":"宽","semantic_color":true},"class":{"symbol":"K","label":"类别","semantic_color":true},"feature":{"symbol":"D","label":"特征","semantic_color":false},"scalar":{"symbol":"()","label":"标量","semantic_color":false}},"slots":[{"id":"raw","short":"原图","icon":"image-file","zone":"prep"},{"id":"dataset","short":"数据集","icon":"database","zone":"prep"},{"id":"transform","short":"预处理","icon":"sliders","zone":"prep"},{"id":"batch","short":"批次","icon":"layers","zone":"loop"},{"id":"forward","short":"前向","icon":"cpu","zone":"loop"},{"id":"logits","short":"得分","icon":"bar-chart","zone":"loop"},{"id":"loss","short":"损失","icon":"target","zone":"loop"},{"id":"backward","short":"反传","icon":"rotate-ccw","zone":"loop"},{"id":"step","short":"更新","icon":"arrow-up-circle","zone":"loop"},{"id":"evaluate","short":"验证","icon":"check-circle","zone":"eval"}],"topology":{"main_order":["raw","dataset","transform","batch","forward","logits","loss","backward","step"],"loop":{"from":"step","to":"batch"},"eval_branch":{"from":"step","to":"evaluate","badge":"model.eval() + inference_mode()"}},"stages":[{"id":"lab02","label":"Lab 02 · MLP","short_label":"Lab 02","subtitle":"Fashion-MNIST 28×28 灰度 10 分类","classes":["T 恤","裤子","套头衫","连衣裙","外套","凉鞋","衬衫","运动鞋","包","短靴"],"classes_en":["T-shirt","Trouser","Pullover","Dress","Coat","Sandal","Shirt","Sneaker","Bag","Boot"],"default_seed":42,"batch_size":64,"epochs":5,"expected_batches":94,"last_batch_size":48,"loop_label_template":"× 每轮 {batches} 个 batch / × {epochs} 个 epoch","task_ids":["fashion_dataset","dataloader_batch","simple_mlp","cross_entropy","train_loop","eval_loop"],"bindings":{"raw":{"node_id":"lab02.raw","title":"Fashion-MNIST 原图","progress_ids":[],"reuse_note":null,"L1_what":"先看一张Fashion-MNIST，找出能帮助分类的像素线索。","L2_shape":{"inputs":[],"outputs":[{"name":"raw","dtype":"uint8","dims":[[28,"height"],[28,"width"]]}],"changed_roles":["height","width"],"note":"每个格子只存一个亮度值，范围为 0 到 255。"},"L3_view":{"kind":"image_raw","trace_key":"raw","probe_id":null,"caption":"移动指针，查看像素坐标与原始数值"},"L4_api":[{"sig":"FashionMNIST(root, train, download, transform)","params":[["train","True 选训练集，False 选测试集"]],"line":"train_full = datasets.FashionMNIST(root=\"./_lab_data\", train=True, download=True, transform=tf)","ref":"sol.lab02.setup"}],"L5_code":{"ref":"lab02.setup","solution_ref":"sol.lab02.setup","file":"labs/02_mlp_mnist_pipeline.ipynb","symbol":"train_ds","todo_hint":"找到训练集的读取位置。"},"L6_tips":{"pitfall":"黑色对应 0，白色对应 255。此时还没有批次维。","cpp":"像逐行读取 unsigned char 数组，每个元素占一个字节。"}},"dataset":{"node_id":"lab02.dataset","title":"按下标取样","progress_ids":["fashion_dataset"],"reuse_note":null,"L1_what":"用一个下标找出一张图和它的正确类别。","L2_shape":{"inputs":[{"name":"index","dtype":"int64","dims":[]}],"outputs":[{"name":"raw","dtype":"uint8","dims":[[28,"height"],[28,"width"]]},{"name":"label","dtype":"int64","dims":[]}],"changed_roles":["height","width"],"note":"这里展示变换前的图，取样返回时已应用预处理。"},"L3_view":{"kind":"dataset_sample","trace_key":"dataset","probe_id":null,"caption":"对照类别表，看看标签编号代表什么"},"L4_api":[{"sig":"Subset(dataset, indices)","params":[["indices","只保留前 6000 个训练下标"]],"line":"train_ds = Subset(train_full, range(6000))","ref":"sol.lab02.setup"}],"L5_code":{"ref":"lab02.setup","solution_ref":"sol.lab02.setup","file":"labs/02_mlp_mnist_pipeline.ipynb","symbol":"train_ds","todo_hint":"检查取样下标和标签是否一一对应。"},"L6_tips":{"pitfall":"标签是类别编号。样本下标只标记它在数据集中的位置。","cpp":"像 vector 的 operator[]，返回图像和整数构成的 pair。"}},"transform":{"node_id":"lab02.transform","title":"像素变换","progress_ids":[],"reuse_note":null,"L1_what":"把灰度值除以 255，再以 0.5 为中心缩放。","L2_shape":{"inputs":[{"name":"raw","dtype":"uint8","dims":[[28,"height"],[28,"width"]]}],"outputs":[{"name":"image","dtype":"float32","dims":[[1,"channel"],[28,"height"],[28,"width"]]}],"changed_roles":["channel"],"note":"补出一个灰度通道，像素变为 −1 到 1 的浮点数。"},"L3_view":{"kind":"transform_compare","trace_key":"transform","probe_id":null,"caption":"比较原始图与变换预览，观察像素分布"},"L4_api":[{"sig":"Normalize(mean, std)","params":[["std","减去均值后除以标准差"]],"line":"tf = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.5,), (0.5,))])","ref":"sol.lab02.setup"}],"L5_code":{"ref":"lab02.setup","solution_ref":"sol.lab02.setup","file":"labs/02_mlp_mnist_pipeline.ipynb","symbol":"train_ds","todo_hint":"对照训练和验证使用的变换。"},"L6_tips":{"pitfall":"除以 255 只做一次，重复缩放会让亮度挤在一起。","cpp":"相当于逐通道计算 (float(pixel)/255 - mean) / std。"}},"batch":{"node_id":"lab02.batch","title":"组装一个批次","progress_ids":["dataloader_batch"],"reuse_note":null,"L1_what":"把 64 张图摞成一批，同时收集各自的标签。","L2_shape":{"inputs":[{"name":"image","dtype":"float32","dims":[[1,"channel"],[28,"height"],[28,"width"]]},{"name":"label","dtype":"int64","dims":[]}],"outputs":[{"name":"images","dtype":"float32","dims":[[64,"batch"],[1,"channel"],[28,"height"],[28,"width"]]},{"name":"labels","dtype":"int64","dims":[[64,"batch"]]}],"changed_roles":["batch"],"note":"图像和标签都在最前面多出批次维 B。"},"L3_view":{"kind":"batch_stack","trace_key":"batch","probe_id":null,"caption":"高亮图和另外 63 张图共同参与训练"},"L4_api":[{"sig":"DataLoader(dataset, batch_size, shuffle)","params":[["shuffle","训练每轮重新打乱样本"]],"line":"train_loader = DataLoader(train_ds, batch_size=64, shuffle=True)","ref":"sol.lab02.loader"}],"L5_code":{"ref":"lab02.loader","solution_ref":"sol.lab02.loader","file":"labs/02_mlp_mnist_pipeline.ipynb","symbol":"train_loader","todo_hint":"训练打乱顺序，验证保持固定顺序。"},"L6_tips":{"pitfall":"最后一批可能不足 64 张。统计准确率要按实际样本数计算。","cpp":"像把一组大小相同的数组按顺序写入连续缓冲区。"}},"forward":{"node_id":"lab02.forward","title":"SimpleMLP 前向传播","progress_ids":["simple_mlp"],"reuse_note":null,"L1_what":"把每张图展平，再让隐藏层组合像素特征。","L2_shape":{"inputs":[{"name":"images","dtype":"float32","dims":[[64,"batch"],[1,"channel"],[28,"height"],[28,"width"]]}],"outputs":[{"name":"flat","dtype":"float32","dims":[[64,"batch"],[784,"feature"]]},{"name":"hidden","dtype":"float32","dims":[[64,"batch"],[256,"feature"]]}],"changed_roles":["channel","height","width","feature"],"note":"每张图从 784 个像素变为 256 个隐藏激活。"},"L3_view":{"kind":"flatten_mlp","trace_key":"forward","probe_id":null,"caption":"展平后的像素和随机丢弃前的激活"},"L4_api":[{"sig":"nn.Flatten(start_dim=1)","params":[["start_dim","从第 1 维展开，保留批次"]],"line":"nn.Flatten(),","ref":"sol.lab02.mlp"}],"L5_code":{"ref":"lab02.mlp","solution_ref":"sol.lab02.mlp","file":"labs/02_mlp_mnist_pipeline.ipynb","symbol":"SimpleMLP","todo_hint":"核对输入尺寸、层的先后顺序与返回值。"},"L6_tips":{"pitfall":"展平要保留批次维，避免把不同图片连成一条向量。","cpp":"像把数组改成每行一张图的矩阵，再做矩阵乘法。"}},"logits":{"node_id":"lab02.logits","title":"分类头的原始得分","progress_ids":["simple_mlp"],"reuse_note":null,"L1_what":"分类头把图像特征转换成 10 个类别得分。","L2_shape":{"inputs":[{"name":"hidden","dtype":"float32","dims":[[64,"batch"],[256,"feature"]]}],"outputs":[{"name":"logits","dtype":"float32","dims":[[64,"batch"],[10,"class"]]}],"changed_roles":["feature","class"],"note":"每张图从 256 个特征得到 10 个分数，批次大小不变。"},"L3_view":{"kind":"logits_bars","trace_key":"logits","probe_id":null,"caption":"最高分对应预测类别，切换概率看相对差距"},"L4_api":[{"sig":"nn.Linear(in_features, out_features)","params":[["out_features","每张图输出十个得分"]],"line":"nn.Linear(hidden_dim, 10),","ref":"sol.lab02.mlp"}],"L5_code":{"ref":"lab02.mlp","solution_ref":"sol.lab02.mlp","file":"labs/02_mlp_mnist_pipeline.ipynb","symbol":"SimpleMLP","todo_hint":"核对最后一个线性层的输出维度。"},"L6_tips":{"pitfall":"原始得分可以为负，交给交叉熵前无需自己做 Softmax。","cpp":"像为每个类别各做一次内积并加上偏置。"}},"loss":{"node_id":"lab02.loss","title":"交叉熵损失","progress_ids":["cross_entropy"],"reuse_note":null,"L1_what":"正确类别的预测概率越低，交叉熵给出的惩罚越大。","L2_shape":{"inputs":[{"name":"logits","dtype":"float32","dims":[[64,"batch"],[10,"class"]]},{"name":"labels","dtype":"int64","dims":[[64,"batch"]]}],"outputs":[{"name":"loss","dtype":"float32","dims":[]}],"changed_roles":["batch","class","scalar"],"note":"每张图得到一个损失，再归约成一个标量。"},"L3_view":{"kind":"loss_scalar","trace_key":"loss","probe_id":null,"caption":"对照均匀猜测基线，区分单图与整批损失"},"L4_api":[{"sig":"nn.CrossEntropyLoss(reduction='mean')","params":[["reduction","默认求整批平均损失"]],"line":"criterion = nn.CrossEntropyLoss()","ref":"sol.lab02.train_call"}],"L5_code":{"ref":"lab02.train_call","solution_ref":"sol.lab02.train_call","file":"labs/02_mlp_mnist_pipeline.ipynb","symbol":"criterion","todo_hint":"检查传入的得分和整数标签。"},"L6_tips":{"pitfall":"标签应为一维整数张量，每个元素都是类别下标。","cpp":"像先逐行取正确类的负对数概率，再用累加器求平均。"}},"backward":{"node_id":"lab02.backward","title":"反向传播","progress_ids":["train_loop"],"reuse_note":null,"L1_what":"清空旧梯度，再沿计算图求损失对各参数的导数。","L2_shape":{"inputs":[{"name":"loss","dtype":"float32","dims":[]}],"outputs":[{"name":"weight.grad","dtype":"float32","dims":[[256,"feature"],[784,"feature"]]}],"changed_roles":["feature"],"note":"每个参数都有一份与它同形状的梯度，这里看首层。"},"L3_view":{"kind":"grad_panel","trace_key":"backward","probe_id":null,"caption":"各层梯度大小与整批损失对首层权重的导数"},"L4_api":[{"sig":"Tensor.backward(gradient=None)","params":[["gradient","标量损失默认从 1 开始求导"]],"line":"loss.backward()","ref":"sol.lab02.train_fn"}],"L5_code":{"ref":"lab02.train_fn","solution_ref":"sol.lab02.train_fn","file":"labs/02_mlp_mnist_pipeline.ipynb","symbol":"train_one_epoch","todo_hint":"核对清梯度、反传和更新的先后顺序。"},"L6_tips":{"pitfall":"热力图反映整批样本的影响，不能当成单张图的重要性图。","cpp":"像给每个参数配一个累加器，下一批开始前要清空。"}},"step":{"node_id":"lab02.step","title":"AdamW 更新","progress_ids":["train_loop"],"reuse_note":null,"L1_what":"AdamW 根据梯度和历史统计量调整模型参数。","L2_shape":{"inputs":[{"name":"weight","dtype":"float32","dims":[[256,"feature"],[784,"feature"]]},{"name":"weight.grad","dtype":"float32","dims":[[256,"feature"],[784,"feature"]]}],"outputs":[{"name":"updated","dtype":"float32","dims":[[256,"feature"],[784,"feature"]]}],"changed_roles":[],"note":"更新只改变数值，参数矩阵的尺寸不变。"},"L3_view":{"kind":"param_delta","trace_key":"step","probe_id":null,"caption":"固定同一批图和随机掩码，比较更新前后的损失"},"L4_api":[{"sig":"AdamW.step(closure=None)","params":[["closure","此处直接使用已算出的梯度"]],"line":"optimizer.step()","ref":"sol.lab02.train_fn"}],"L5_code":{"ref":"lab02.train_fn","solution_ref":"sol.lab02.train_fn","file":"labs/02_mlp_mnist_pipeline.ipynb","symbol":"train_one_epoch","todo_hint":"确认反传完成后只更新一次。"},"L6_tips":{"pitfall":"单步损失可能上升，判断训练效果还需要观察多轮验证结果。","cpp":"像通过引用原地修改数组，优化器还保存每个元素的历史状态。"}},"evaluate":{"node_id":"lab02.evaluate","title":"独立验证批","progress_ids":["eval_loop"],"reuse_note":null,"L1_what":"换一批验证图，检查模型面对新样本时的表现。","L2_shape":{"inputs":[{"name":"images","dtype":"float32","dims":[[64,"batch"],[1,"channel"],[28,"height"],[28,"width"]]},{"name":"labels","dtype":"int64","dims":[[64,"batch"]]}],"outputs":[{"name":"accuracy","dtype":"float32","dims":[]}],"changed_roles":["batch","scalar"],"note":"按图取最高分的类别，再汇总为整批指标。"},"L3_view":{"kind":"eval_branch","trace_key":"evaluate","probe_id":null,"caption":"验证首图预测与整批指标，核对模型有无改变"},"L4_api":[{"sig":"model.eval()","params":[["model","切换到验证模式，关闭随机丢弃"]],"line":"model.eval()","ref":"sol.lab02.eval_fn"}],"L5_code":{"ref":"lab02.eval_fn","solution_ref":"sol.lab02.eval_fn","file":"labs/02_mlp_mnist_pipeline.ipynb","symbol":"evaluate","todo_hint":"检查验证模式和禁用梯度是否同时生效。"},"L6_tips":{"pitfall":"eval() 改变随机丢弃等层的行为，禁用求导还需要 inference_mode()。","cpp":"像用只读参数跑一遍测试集，单独累计正确次数。"}}}},{"id":"lab03","label":"Lab 03 · CNN","short_label":"Lab 03","subtitle":"CIFAR-10 32×32 彩色 10 分类","classes":["飞机","汽车","鸟","猫","鹿","狗","青蛙","马","船","卡车"],"classes_en":["Airplane","Automobile","Bird","Cat","Deer","Dog","Frog","Horse","Ship","Truck"],"default_seed":42,"batch_size":64,"epochs":6,"expected_batches":125,"last_batch_size":64,"loop_label_template":"× 每轮 {batches} 个 batch / × {epochs} 个 epoch","task_ids":["cifar_transforms","conv_stage1","conv_stage2_3","adaptive_avg_pool","linear_head"],"bindings":{"raw":{"node_id":"lab03.raw","title":"CIFAR-10 原图","progress_ids":[],"reuse_note":null,"L1_what":"先看一张CIFAR-10，找出能帮助分类的像素线索。","L2_shape":{"inputs":[],"outputs":[{"name":"raw","dtype":"uint8","dims":[[32,"height"],[32,"width"],[3,"channel"]]}],"changed_roles":["height","width","channel"],"note":"每个像素按红、绿、蓝顺序保存三个整数。"},"L3_view":{"kind":"image_raw","trace_key":"raw","probe_id":null,"caption":"移动指针，查看像素坐标与原始数值"},"L4_api":[{"sig":"CIFAR10(root, train, download, transform)","params":[["root","本地数据目录"]],"line":"train_full = datasets.CIFAR10(root=\"./_lab_data\", train=True, download=True, transform=train_tf)","ref":"sol.lab03.setup"}],"L5_code":{"ref":"lab03.setup","solution_ref":"sol.lab03.setup","file":"labs/03_cnn_cifar10_visual.ipynb","symbol":"train_tf","todo_hint":"找到训练集的读取位置。"},"L6_tips":{"pitfall":"彩色图像的通道顺序决定颜色，读取时先核对 RGB。","cpp":"像逐行读取 unsigned char 数组，每个元素占一个字节。"}},"dataset":{"node_id":"lab03.dataset","title":"按下标取样","progress_ids":[],"reuse_note":null,"L1_what":"用一个下标找出一张图和它的正确类别。","L2_shape":{"inputs":[{"name":"index","dtype":"int64","dims":[]}],"outputs":[{"name":"raw","dtype":"uint8","dims":[[32,"height"],[32,"width"],[3,"channel"]]},{"name":"label","dtype":"int64","dims":[]}],"changed_roles":["height","width","channel"],"note":"这里展示变换前的图，取样返回时已应用预处理。"},"L3_view":{"kind":"dataset_sample","trace_key":"dataset","probe_id":null,"caption":"对照类别表，看看标签编号代表什么"},"L4_api":[{"sig":"Subset(dataset, indices)","params":[["indices","只使用前 8000 张训练图"]],"line":"train_loader = DataLoader(Subset(train_full, range(8000)), batch_size=64, shuffle=True)","ref":"sol.lab03.setup"}],"L5_code":{"ref":"lab03.setup","solution_ref":"sol.lab03.setup","file":"labs/03_cnn_cifar10_visual.ipynb","symbol":"train_tf","todo_hint":"检查取样下标和标签是否一一对应。"},"L6_tips":{"pitfall":"标签是类别编号。样本下标只标记它在数据集中的位置。","cpp":"像 vector 的 operator[]，返回图像和整数构成的 pair。"}},"transform":{"node_id":"lab03.transform","title":"像素变换","progress_ids":["cifar_transforms"],"reuse_note":null,"L1_what":"对训练图做随机增强，再按颜色通道分别标准化。","L2_shape":{"inputs":[{"name":"raw","dtype":"uint8","dims":[[32,"height"],[32,"width"],[3,"channel"]]}],"outputs":[{"name":"image","dtype":"float32","dims":[[3,"channel"],[32,"height"],[32,"width"]]}],"changed_roles":["channel"],"note":"把末尾的三个颜色通道移到最前。"},"L3_view":{"kind":"transform_compare","trace_key":"transform","probe_id":null,"caption":"比较原始图与变换预览，观察像素分布"},"L4_api":[{"sig":"ColorJitter(brightness, contrast)","params":[["brightness","亮度因子在 0.8 到 1.2 间抽取"]],"line":"transforms.ColorJitter(brightness=0.2, contrast=0.2),","ref":"sol.lab03.setup"}],"L5_code":{"ref":"lab03.setup","solution_ref":"sol.lab03.setup","file":"labs/03_cnn_cifar10_visual.ipynb","symbol":"train_tf","todo_hint":"对照训练和验证使用的变换。"},"L6_tips":{"pitfall":"验证时去掉随机增强，保留训练时的标准化参数。","cpp":"相当于逐通道计算 (float(pixel)/255 - mean) / std。"}},"batch":{"node_id":"lab03.batch","title":"组装一个批次","progress_ids":[],"reuse_note":null,"L1_what":"把 64 张图摞成一批，同时收集各自的标签。","L2_shape":{"inputs":[{"name":"image","dtype":"float32","dims":[[3,"channel"],[32,"height"],[32,"width"]]},{"name":"label","dtype":"int64","dims":[]}],"outputs":[{"name":"images","dtype":"float32","dims":[[64,"batch"],[3,"channel"],[32,"height"],[32,"width"]]},{"name":"labels","dtype":"int64","dims":[[64,"batch"]]}],"changed_roles":["batch"],"note":"图像和标签都在最前面多出批次维 B。"},"L3_view":{"kind":"batch_stack","trace_key":"batch","probe_id":null,"caption":"高亮图和另外 63 张图共同参与训练"},"L4_api":[{"sig":"DataLoader(dataset, batch_size, shuffle)","params":[["batch_size","每批最多取 64 张"]],"line":"train_loader = DataLoader(Subset(train_full, range(8000)), batch_size=64, shuffle=True)","ref":"sol.lab03.setup"}],"L5_code":{"ref":"lab03.setup","solution_ref":"sol.lab03.setup","file":"labs/03_cnn_cifar10_visual.ipynb","symbol":"train_tf","todo_hint":"训练打乱顺序，验证保持固定顺序。"},"L6_tips":{"pitfall":"最后一批可能不足 64 张。统计准确率要按实际样本数计算。","cpp":"像把一组大小相同的数组按顺序写入连续缓冲区。"}},"forward":{"node_id":"lab03.forward","title":"MiniCIFARCNN 前向传播","progress_ids":["conv_stage1","conv_stage2_3","adaptive_avg_pool"],"reuse_note":null,"L1_what":"卷积提取局部特征，池化逐级缩小特征图。","L2_shape":{"inputs":[{"name":"images","dtype":"float32","dims":[[64,"batch"],[3,"channel"],[32,"height"],[32,"width"]]}],"outputs":[{"name":"pooled","dtype":"float32","dims":[[64,"batch"],[128,"channel"],[1,"height"],[1,"width"]]}],"changed_roles":["channel","height","width"],"note":"空间边长逐次减半，最后每张图留下 128 个通道均值。"},"L3_view":{"kind":"fmap_strip","trace_key":"forward","probe_id":null,"caption":"每级前四个通道与全局平均池化结果"},"L4_api":[{"sig":"nn.AdaptiveAvgPool2d(output_size)","params":[["output_size","每个通道取一个空间平均值"]],"line":"self.pool = nn.AdaptiveAvgPool2d((1, 1))","ref":"sol.lab03.cnn"}],"L5_code":{"ref":"lab03.cnn","solution_ref":"sol.lab03.cnn","file":"labs/03_cnn_cifar10_visual.ipynb","symbol":"MiniCIFARCNN","todo_hint":"核对输入尺寸、层的先后顺序与返回值。"},"L6_tips":{"pitfall":"各通道预览分别缩放亮度，不能直接用亮度比较激活大小。","cpp":"像用小矩阵滑过图像，每到一处就计算一次点积。"}},"logits":{"node_id":"lab03.logits","title":"分类头的原始得分","progress_ids":["linear_head"],"reuse_note":null,"L1_what":"分类头把图像特征转换成 10 个类别得分。","L2_shape":{"inputs":[{"name":"pooled","dtype":"float32","dims":[[64,"batch"],[128,"channel"],[1,"height"],[1,"width"]]}],"outputs":[{"name":"logits","dtype":"float32","dims":[[64,"batch"],[10,"class"]]}],"changed_roles":["channel","height","width","class"],"note":"每张图从 128 个特征得到 10 个分数，批次大小不变。"},"L3_view":{"kind":"logits_bars","trace_key":"logits","probe_id":null,"caption":"最高分对应预测类别，切换概率看相对差距"},"L4_api":[{"sig":"nn.Linear(in_features, out_features)","params":[["in_features","池化后有 128 个特征"]],"line":"nn.Linear(128, num_classes),","ref":"sol.lab03.cnn"}],"L5_code":{"ref":"lab03.cnn","solution_ref":"sol.lab03.cnn","file":"labs/03_cnn_cifar10_visual.ipynb","symbol":"MiniCIFARCNN","todo_hint":"核对最后一个线性层的输出维度。"},"L6_tips":{"pitfall":"原始得分可以为负，交给交叉熵前无需自己做 Softmax。","cpp":"像为每个类别各做一次内积并加上偏置。"}},"loss":{"node_id":"lab03.loss","title":"交叉熵损失","progress_ids":[],"reuse_note":"本阶段训练与验证循环由仓库提供，核心五步与 Lab 02 完全一致。","L1_what":"正确类别的预测概率越低，交叉熵给出的惩罚越大。","L2_shape":{"inputs":[{"name":"logits","dtype":"float32","dims":[[64,"batch"],[10,"class"]]},{"name":"labels","dtype":"int64","dims":[[64,"batch"]]}],"outputs":[{"name":"loss","dtype":"float32","dims":[]}],"changed_roles":["batch","class","scalar"],"note":"每张图得到一个损失，再归约成一个标量。"},"L3_view":{"kind":"loss_scalar","trace_key":"loss","probe_id":null,"caption":"对照均匀猜测基线，区分单图与整批损失"},"L4_api":[{"sig":"criterion(input, target)","params":[["target","每张图的正确类别编号"]],"line":"loss = criterion(logits, labels)","ref":"sol.lab03.loop"}],"L5_code":{"ref":"lab03.loop","solution_ref":"sol.lab03.loop","file":"labs/03_cnn_cifar10_visual.ipynb","symbol":"criterion","todo_hint":"检查传入的得分和整数标签。"},"L6_tips":{"pitfall":"标签应为一维整数张量，每个元素都是类别下标。","cpp":"像先逐行取正确类的负对数概率，再用累加器求平均。"}},"backward":{"node_id":"lab03.backward","title":"反向传播","progress_ids":[],"reuse_note":"本阶段训练与验证循环由仓库提供，核心五步与 Lab 02 完全一致。","L1_what":"清空旧梯度，再沿计算图求损失对各参数的导数。","L2_shape":{"inputs":[{"name":"loss","dtype":"float32","dims":[]}],"outputs":[{"name":"weight.grad","dtype":"float32","dims":[[32,"channel"],[3,"channel"],[3,"height"],[3,"width"]]}],"changed_roles":["channel","height","width"],"note":"每个参数都有一份与它同形状的梯度，这里看首层。"},"L3_view":{"kind":"grad_panel","trace_key":"backward","probe_id":null,"caption":"各层梯度大小与整批损失对首层权重的导数"},"L4_api":[{"sig":"Tensor.backward(gradient=None)","params":[["gradient","沿计算图把导数传回卷积层"]],"line":"loss.backward()","ref":"sol.lab03.loop"}],"L5_code":{"ref":"lab03.loop","solution_ref":"sol.lab03.loop","file":"labs/03_cnn_cifar10_visual.ipynb","symbol":"criterion","todo_hint":"核对清梯度、反传和更新的先后顺序。"},"L6_tips":{"pitfall":"热力图反映整批样本的影响，不能当成单张图的重要性图。","cpp":"像给每个参数配一个累加器，下一批开始前要清空。"}},"step":{"node_id":"lab03.step","title":"AdamW 更新","progress_ids":[],"reuse_note":"本阶段训练与验证循环由仓库提供，核心五步与 Lab 02 完全一致。","L1_what":"AdamW 根据梯度和历史统计量调整模型参数。","L2_shape":{"inputs":[{"name":"weight","dtype":"float32","dims":[[32,"channel"],[3,"channel"],[3,"height"],[3,"width"]]},{"name":"weight.grad","dtype":"float32","dims":[[32,"channel"],[3,"channel"],[3,"height"],[3,"width"]]}],"outputs":[{"name":"updated","dtype":"float32","dims":[[32,"channel"],[3,"channel"],[3,"height"],[3,"width"]]}],"changed_roles":[],"note":"更新只改变数值，参数矩阵的尺寸不变。"},"L3_view":{"kind":"param_delta","trace_key":"step","probe_id":null,"caption":"固定同一批图和随机掩码，比较更新前后的损失"},"L4_api":[{"sig":"AdamW(params, lr, weight_decay)","params":[["weight_decay","独立于梯度的权重衰减系数"]],"line":"optimizer = torch.optim.AdamW(cnn.parameters(), lr=1e-3, weight_decay=1e-4)","ref":"sol.lab03.loop"}],"L5_code":{"ref":"lab03.loop","solution_ref":"sol.lab03.loop","file":"labs/03_cnn_cifar10_visual.ipynb","symbol":"criterion","todo_hint":"确认反传完成后只更新一次。"},"L6_tips":{"pitfall":"单步损失可能上升，判断训练效果还需要观察多轮验证结果。","cpp":"像通过引用原地修改数组，优化器还保存每个元素的历史状态。"}},"evaluate":{"node_id":"lab03.evaluate","title":"独立验证批","progress_ids":[],"reuse_note":"本阶段训练与验证循环由仓库提供，核心五步与 Lab 02 完全一致。","L1_what":"换一批验证图，检查模型面对新样本时的表现。","L2_shape":{"inputs":[{"name":"images","dtype":"float32","dims":[[64,"batch"],[3,"channel"],[32,"height"],[32,"width"]]},{"name":"labels","dtype":"int64","dims":[[64,"batch"]]}],"outputs":[{"name":"accuracy","dtype":"float32","dims":[]}],"changed_roles":["batch","scalar"],"note":"按图取最高分的类别，再汇总为整批指标。"},"L3_view":{"kind":"eval_branch","trace_key":"evaluate","probe_id":null,"caption":"验证首图预测与整批指标，核对模型有无改变"},"L4_api":[{"sig":"Tensor.argmax(dim)","params":[["dim","沿类别维选最高分的位置"]],"line":"preds = cnn(imgs).argmax(dim=1)","ref":"sol.lab03.loop"}],"L5_code":{"ref":"lab03.loop","solution_ref":"sol.lab03.loop","file":"labs/03_cnn_cifar10_visual.ipynb","symbol":"criterion","todo_hint":"检查验证模式和禁用梯度是否同时生效。"},"L6_tips":{"pitfall":"eval() 改变随机丢弃等层的行为，禁用求导还需要 inference_mode()。","cpp":"像用只读参数跑一遍测试集，单独累计正确次数。"}}}},{"id":"v1","label":"V1 · 实机训练","short_label":"V1","subtitle":"判定窗 64×64 彩色 4 分类","classes":["empty","hit","gear","hold"],"classes_en":["empty","hit","gear","hold"],"default_seed":42,"batch_size":64,"epochs":30,"expected_batches":null,"last_batch_size":null,"loop_label_template":"× 每轮 {batches} 个 batch / × {epochs} 个 epoch","task_ids":["musedash_dataset","v1_transforms","simple_musedash_cnn","class_weights","trainer_amp_loop","checkpoint_eval"],"bindings":{"raw":{"node_id":"v1.raw","title":"判定窗切片 原图","progress_ids":[],"reuse_note":null,"L1_what":"先看一张判定窗切片，找出能帮助分类的像素线索。","L2_shape":{"inputs":[],"outputs":[{"name":"raw","dtype":"uint8","dims":[[96,"height"],[96,"width"],[3,"channel"]]}],"changed_roles":["height","width","channel"],"note":"每个像素按红、绿、蓝顺序保存三个整数。"},"L3_view":{"kind":"image_raw","trace_key":"raw","probe_id":null,"caption":"移动指针，查看像素坐标与原始数值"},"L4_api":[{"sig":"sorted(iterable)","params":[["iterable","按路径排序，固定扫描顺序"]],"line":"for file_path in sorted(cls_dir.iterdir()):","ref":"sol.v1.dataset_scan"}],"L5_code":{"ref":"v1.dataset_scan","solution_ref":"sol.v1.dataset_scan","file":"src/data/dataset.py","symbol":"MuseDashWindowDataset._scan_samples","todo_hint":"核对训练目录与类别子目录。"},"L6_tips":{"pitfall":"彩色图像的通道顺序决定颜色，读取时先核对 RGB。","cpp":"像逐行读取 unsigned char 数组，每个元素占一个字节。"}},"dataset":{"node_id":"v1.dataset","title":"按下标取样","progress_ids":["musedash_dataset"],"reuse_note":null,"L1_what":"用一个下标找出一张图和它的正确类别。","L2_shape":{"inputs":[{"name":"index","dtype":"int64","dims":[]}],"outputs":[{"name":"raw","dtype":"uint8","dims":[[96,"height"],[96,"width"],[3,"channel"]]},{"name":"label","dtype":"int64","dims":[]}],"changed_roles":["height","width","channel"],"note":"这里展示变换前的图，取样返回时已应用预处理。"},"L3_view":{"kind":"dataset_sample","trace_key":"dataset","probe_id":null,"caption":"对照类别表，看看标签编号代表什么"},"L4_api":[{"sig":"Image.open(fp)","params":[["fp","从索引表取出对应图片路径"]],"line":"with Image.open(img_path) as raw:","ref":"sol.v1.dataset_cls"}],"L5_code":{"ref":"v1.dataset_cls","solution_ref":"sol.v1.dataset_cls","file":"src/data/dataset.py","symbol":"MuseDashWindowDataset","todo_hint":"检查取样下标和标签是否一一对应。"},"L6_tips":{"pitfall":"标签是类别编号。样本下标只标记它在数据集中的位置。","cpp":"像 vector 的 operator[]，返回图像和整数构成的 pair。"}},"transform":{"node_id":"v1.transform","title":"像素变换","progress_ids":["v1_transforms"],"reuse_note":null,"L1_what":"对训练图做随机增强，再按颜色通道分别标准化。","L2_shape":{"inputs":[{"name":"raw","dtype":"uint8","dims":[[96,"height"],[96,"width"],[3,"channel"]]}],"outputs":[{"name":"image","dtype":"float32","dims":[[3,"channel"],[64,"height"],[64,"width"]]}],"changed_roles":["channel","height","width"],"note":"先缩放到 64×64，再把通道移到最前。"},"L3_view":{"kind":"transform_compare","trace_key":"transform","probe_id":null,"caption":"比较原始图与变换预览，观察像素分布"},"L4_api":[{"sig":"Normalize(mean, std)","params":[["mean","按 RGB 顺序分别减去通道均值"]],"line":"ops.append(transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD))","ref":"sol.v1.transforms"}],"L5_code":{"ref":"v1.transforms","solution_ref":"sol.v1.transforms","file":"src/data/transforms.py","symbol":"build_train_transform","todo_hint":"对照训练和验证使用的变换。"},"L6_tips":{"pitfall":"验证时去掉随机增强，保留训练时的标准化参数。","cpp":"相当于逐通道计算 (float(pixel)/255 - mean) / std。"}},"batch":{"node_id":"v1.batch","title":"组装一个批次","progress_ids":[],"reuse_note":null,"L1_what":"把 64 张图摞成一批，同时收集各自的标签。","L2_shape":{"inputs":[{"name":"image","dtype":"float32","dims":[[3,"channel"],[64,"height"],[64,"width"]]},{"name":"label","dtype":"int64","dims":[]}],"outputs":[{"name":"images","dtype":"float32","dims":[[64,"batch"],[3,"channel"],[64,"height"],[64,"width"]]},{"name":"labels","dtype":"int64","dims":[[64,"batch"]]}],"changed_roles":["batch"],"note":"图像和标签都在最前面多出批次维 B。"},"L3_view":{"kind":"batch_stack","trace_key":"batch","probe_id":null,"caption":"高亮图和另外 63 张图共同参与训练"},"L4_api":[{"sig":"DataLoader(dataset, batch_size, shuffle)","params":[["dataset","提供图像张量与类别编号"]],"line":"train_loader = DataLoader(","ref":"v1.train_loader"}],"L5_code":{"ref":"v1.train_loader","solution_ref":null,"file":"scripts/train.py","symbol":"run_training","todo_hint":"训练打乱顺序，验证保持固定顺序。"},"L6_tips":{"pitfall":"最后一批可能不足 64 张。统计准确率要按实际样本数计算。","cpp":"像把一组大小相同的数组按顺序写入连续缓冲区。"}},"forward":{"node_id":"v1.forward","title":"SimpleMuseDashCNN 前向传播","progress_ids":["simple_musedash_cnn"],"reuse_note":null,"L1_what":"卷积提取局部特征，池化逐级缩小特征图。","L2_shape":{"inputs":[{"name":"images","dtype":"float32","dims":[[64,"batch"],[3,"channel"],[64,"height"],[64,"width"]]}],"outputs":[{"name":"pooled","dtype":"float32","dims":[[64,"batch"],[256,"channel"],[1,"height"],[1,"width"]]}],"changed_roles":["channel","height","width"],"note":"空间边长逐次减半，最后每张图留下 256 个通道均值。"},"L3_view":{"kind":"fmap_strip","trace_key":"forward","probe_id":null,"caption":"每级前四个通道与全局平均池化结果"},"L4_api":[{"sig":"nn.AdaptiveAvgPool2d(output_size)","params":[["output_size","把空间尺寸固定到 1×1"]],"line":"self.pool = nn.AdaptiveAvgPool2d((1, 1))","ref":"sol.v1.cnn"}],"L5_code":{"ref":"v1.cnn","solution_ref":"sol.v1.cnn","file":"src/models/simple_cnn.py","symbol":"SimpleMuseDashCNN","todo_hint":"核对输入尺寸、层的先后顺序与返回值。"},"L6_tips":{"pitfall":"各通道预览分别缩放亮度，不能直接用亮度比较激活大小。","cpp":"像用小矩阵滑过图像，每到一处就计算一次点积。"}},"logits":{"node_id":"v1.logits","title":"分类头的原始得分","progress_ids":["simple_musedash_cnn"],"reuse_note":null,"L1_what":"分类头把图像特征转换成 4 个类别得分。","L2_shape":{"inputs":[{"name":"pooled","dtype":"float32","dims":[[64,"batch"],[256,"channel"],[1,"height"],[1,"width"]]}],"outputs":[{"name":"logits","dtype":"float32","dims":[[64,"batch"],[4,"class"]]}],"changed_roles":["channel","height","width","class"],"note":"每张图从 256 个特征得到 4 个分数，批次大小不变。"},"L3_view":{"kind":"logits_bars","trace_key":"logits","probe_id":null,"caption":"最高分对应预测类别，切换概率看相对差距"},"L4_api":[{"sig":"nn.Linear(in_features, out_features)","params":[["out_features","依次对应四种轨道状态"]],"line":"nn.Linear(c4, num_classes),","ref":"sol.v1.cnn"}],"L5_code":{"ref":"v1.cnn","solution_ref":"sol.v1.cnn","file":"src/models/simple_cnn.py","symbol":"SimpleMuseDashCNN","todo_hint":"核对最后一个线性层的输出维度。"},"L6_tips":{"pitfall":"原始得分可以为负，交给交叉熵前无需自己做 Softmax。","cpp":"像为每个类别各做一次内积并加上偏置。"}},"loss":{"node_id":"v1.loss","title":"加权交叉熵","progress_ids":["class_weights"],"reuse_note":null,"L1_what":"让少见类别在整批损失中占更大权重。","L2_shape":{"inputs":[{"name":"logits","dtype":"float32","dims":[[64,"batch"],[4,"class"]]},{"name":"labels","dtype":"int64","dims":[[64,"batch"]]}],"outputs":[{"name":"loss","dtype":"float32","dims":[]}],"changed_roles":["batch","class","scalar"],"note":"每张图得到一个损失，再归约成一个标量。"},"L3_view":{"kind":"loss_scalar","trace_key":"loss","probe_id":null,"caption":"对照均匀猜测基线，区分单图与整批损失"},"L4_api":[{"sig":"torch.pow(input, exponent)","params":[["exponent","默认取平方根，缓和类别差异"]],"line":"weights[positive] = torch.pow(total / counts[positive], float(power))","ref":"sol.v1.class_weights"}],"L5_code":{"ref":"v1.class_weights","solution_ref":"sol.v1.class_weights","file":"src/data/dataset.py","symbol":"compute_class_weights","todo_hint":"检查类别计数和权重顺序。"},"L6_tips":{"pitfall":"加权平均的分母是本批标签对应的权重之和。","cpp":"像先逐行取正确类的负对数概率，再用累加器求平均。"}},"backward":{"node_id":"v1.backward","title":"反向传播","progress_ids":["trainer_amp_loop"],"reuse_note":null,"L1_what":"清空旧梯度，再沿计算图求损失对各参数的导数。","L2_shape":{"inputs":[{"name":"loss","dtype":"float32","dims":[]}],"outputs":[{"name":"weight.grad","dtype":"float32","dims":[[32,"channel"],[3,"channel"],[3,"height"],[3,"width"]]}],"changed_roles":["channel","height","width"],"note":"每个参数都有一份与它同形状的梯度，这里看首层。"},"L3_view":{"kind":"grad_panel","trace_key":"backward","probe_id":null,"caption":"各层梯度大小与整批损失对首层权重的导数"},"L4_api":[{"sig":"clip_grad_norm_(parameters, max_norm)","params":[["max_norm","超过 1 时按比例缩小梯度"]],"line":"nn.utils.clip_grad_norm_(model.parameters(), grad_clip_norm)","ref":"sol.v1.train_fn"}],"L5_code":{"ref":"v1.train_fn","solution_ref":"sol.v1.train_fn","file":"src/engine/trainer.py","symbol":"train_one_epoch","todo_hint":"核对清梯度、反传和更新的先后顺序。"},"L6_tips":{"pitfall":"热力图反映整批样本的影响，不能当成单张图的重要性图。","cpp":"像给每个参数配一个累加器，下一批开始前要清空。"}},"step":{"node_id":"v1.step","title":"AdamW 更新","progress_ids":["trainer_amp_loop"],"reuse_note":null,"L1_what":"AdamW 根据梯度和历史统计量调整模型参数。","L2_shape":{"inputs":[{"name":"weight","dtype":"float32","dims":[[32,"channel"],[3,"channel"],[3,"height"],[3,"width"]]},{"name":"weight.grad","dtype":"float32","dims":[[32,"channel"],[3,"channel"],[3,"height"],[3,"width"]]}],"outputs":[{"name":"updated","dtype":"float32","dims":[[32,"channel"],[3,"channel"],[3,"height"],[3,"width"]]}],"changed_roles":[],"note":"更新只改变数值，参数矩阵的尺寸不变。"},"L3_view":{"kind":"param_delta","trace_key":"step","probe_id":null,"caption":"固定同一批图和随机掩码，比较更新前后的损失"},"L4_api":[{"sig":"AdamW.step(closure=None)","params":[["closure","CPU 路径直接用裁剪后的梯度"]],"line":"optimizer.step()","ref":"sol.v1.train_fn"}],"L5_code":{"ref":"v1.train_fn","solution_ref":"sol.v1.train_fn","file":"src/engine/trainer.py","symbol":"train_one_epoch","todo_hint":"确认反传完成后只更新一次。"},"L6_tips":{"pitfall":"单步损失可能上升，判断训练效果还需要观察多轮验证结果。","cpp":"像通过引用原地修改数组，优化器还保存每个元素的历史状态。"}},"evaluate":{"node_id":"v1.evaluate","title":"独立验证批","progress_ids":["checkpoint_eval"],"reuse_note":null,"L1_what":"换一批验证图，检查模型面对新样本时的表现。","L2_shape":{"inputs":[{"name":"images","dtype":"float32","dims":[[64,"batch"],[3,"channel"],[64,"height"],[64,"width"]]},{"name":"labels","dtype":"int64","dims":[[64,"batch"]]}],"outputs":[{"name":"accuracy","dtype":"float32","dims":[]},{"name":"macro_f1","dtype":"float32","dims":[]}],"changed_roles":["batch","scalar"],"note":"按图取最高分的类别，再汇总为整批指标。"},"L3_view":{"kind":"eval_branch","trace_key":"evaluate","probe_id":null,"caption":"验证首图预测与整批指标，核对模型有无改变"},"L4_api":[{"sig":"Tensor.max(dim)","params":[["dim","按类别取最大概率及预测编号"]],"line":"confs, preds = probs.max(dim=1)","ref":"sol.v1.eval_fn"}],"L5_code":{"ref":"v1.eval_fn","solution_ref":"sol.v1.eval_fn","file":"src/engine/trainer.py","symbol":"evaluate_one_epoch","todo_hint":"检查验证模式和禁用梯度是否同时生效。"},"L6_tips":{"pitfall":"eval() 改变随机丢弃等层的行为，禁用求导还需要 inference_mode()。","cpp":"像用只读参数跑一遍测试集，单独累计正确次数。"}}}}],"capsules":[{"id":"pre","side":"left","label":"前置原理 · Lab 01","short_label":"Lab 01","tracks":[{"id":"pre_layout","title":"张量布局","loop":null,"nodes":[{"node_id":"pre.raw_nhwc","title":"原像素","progress_ids":["raw_nhwc_tensor"],"reuse_note":null,"L1_what":"观察两张彩色图如何组成四维数组。","L2_shape":{"inputs":[],"outputs":[{"name":"raw_batch","dtype":"uint8","dims":[[2,"batch"],[96,"height"],[96,"width"],[3,"channel"]]}],"changed_roles":["batch","height","width","channel"],"note":"最末维依次保存红、绿、蓝三个分量。"},"L3_view":{"kind":"probe_view","trace_key":null,"probe_id":"lab01_preprocess","caption":"独立样例 · 两张 RGB 图"},"L4_api":[{"sig":"torch.randint(low, high, size, dtype)","params":[["high","不包含上界"]],"line":"raw_batch = torch.randint(0, 256, size=(2, 96, 96, 3), dtype=torch.uint8)","ref":"sol.lab01.preprocess"}],"L5_code":{"ref":"lab01.preprocess","solution_ref":"sol.lab01.preprocess","file":"labs/01_tensor_and_autograd.ipynb","symbol":"preprocess_batch","todo_hint":"从最后一维读取同一像素的三个值。"},"L6_tips":{"pitfall":"整数采样上界不包含 256。","cpp":"相当于 unsigned char pixels[2][96][96][3]。"},"short":"原像素","icon":"grid"},{"node_id":"pre.preprocess","title":"转布局","progress_ids":["preprocess_batch"],"reuse_note":null,"L1_what":"把颜色通道移到批次后面，再缩放像素。","L2_shape":{"inputs":[{"name":"raw_batch","dtype":"uint8","dims":[[2,"batch"],[96,"height"],[96,"width"],[3,"channel"]]}],"outputs":[{"name":"x_ready","dtype":"float32","dims":[[2,"batch"],[3,"channel"],[96,"height"],[96,"width"]]}],"changed_roles":["channel","height","width"],"note":"高和宽的顺序保持不变。"},"L3_view":{"kind":"probe_view","trace_key":null,"probe_id":"lab01_preprocess","caption":"独立样例 · 对照通道位置"},"L4_api":[{"sig":"Tensor.permute(*dims)","params":[["dims","按新顺序列出原维度编号"]],"line":"return (raw_nhwc.permute(0, 3, 1, 2).float() / 255.0).to(target_device)","ref":"sol.lab01.preprocess"}],"L5_code":{"ref":"lab01.preprocess","solution_ref":"sol.lab01.preprocess","file":"labs/01_tensor_and_autograd.ipynb","symbol":"preprocess_batch","todo_hint":"用非正方形小图验证坐标。"},"L6_tips":{"pitfall":"直接 reshape 会让颜色和像素错位。","cpp":"像改变多维数组索引的步长，底层数据可以共享。"},"short":"转布局","icon":"layers"}]},{"id":"pre_autograd","title":"Autograd 闭环","nodes":[{"node_id":"pre.linear_forward","title":"线性前向","progress_ids":["linear_forward"],"reuse_note":null,"L1_what":"用当前斜率和截距预测每个点的纵坐标。","L2_shape":{"inputs":[{"name":"x_data","dtype":"float32","dims":[[128,"batch"],[1,"feature"]]},{"name":"w","dtype":"float32","dims":[[1,"feature"],[1,"feature"]]}],"outputs":[{"name":"y_pred","dtype":"float32","dims":[[128,"batch"],[1,"feature"]]}],"changed_roles":[],"note":"128 行输入分别产生一个预测。"},"L3_view":{"kind":"probe_view","trace_key":null,"probe_id":"lab01_autograd","caption":"独立样例 · 一次直线拟合"},"L4_api":[{"sig":"x_data @ w + b","params":[["w","待学习的斜率矩阵"]],"line":"y_pred = x_data @ w + b","ref":"sol.lab01.manual_sgd"}],"L5_code":{"ref":"lab01.manual_sgd","solution_ref":"sol.lab01.manual_sgd","file":"labs/01_tensor_and_autograd.ipynb","symbol":"x_data","todo_hint":"先算矩阵乘法，再加偏置。"},"L6_tips":{"pitfall":"偏置会自动广播到每一行。","cpp":"像循环计算 y[i] = w*x[i]+b。"},"short":"线性前向","icon":"cpu"},{"node_id":"pre.mse_loss","title":"均方误差","progress_ids":["mse_loss"],"reuse_note":null,"L1_what":"将每个预测误差平方后求平均。","L2_shape":{"inputs":[{"name":"y_pred","dtype":"float32","dims":[[128,"batch"],[1,"feature"]]},{"name":"y_true","dtype":"float32","dims":[[128,"batch"],[1,"feature"]]}],"outputs":[{"name":"loss","dtype":"float32","dims":[]}],"changed_roles":["batch","feature","scalar"],"note":"128 个误差合并成一个数。"},"L3_view":{"kind":"probe_view","trace_key":null,"probe_id":"lab01_autograd","caption":"独立样例 · 拟合误差"},"L4_api":[{"sig":"Tensor.mean(dim=None)","params":[["dim","省略时对全部元素取平均"]],"line":"loss = ((y_pred - y_true) ** 2).mean()","ref":"sol.lab01.manual_sgd"}],"L5_code":{"ref":"lab01.manual_sgd","solution_ref":"sol.lab01.manual_sgd","file":"labs/01_tensor_and_autograd.ipynb","symbol":"x_data","todo_hint":"检查预测和目标的形状完全相同。"},"L6_tips":{"pitfall":"列向量减一维数组可能广播成方阵。","cpp":"像累加误差平方后除以样本数。"},"short":"均方误差","icon":"target"},{"node_id":"pre.autograd_backward","title":"反向求导","progress_ids":["autograd_backward"],"reuse_note":null,"L1_what":"自动计算斜率和截距分别怎样影响误差。","L2_shape":{"inputs":[{"name":"loss","dtype":"float32","dims":[]}],"outputs":[{"name":"w.grad","dtype":"float32","dims":[[1,"feature"],[1,"feature"]]},{"name":"b.grad","dtype":"float32","dims":[[1,"feature"]]}],"changed_roles":["feature"],"note":"每个待学习参数都有同形状的导数。"},"L3_view":{"kind":"probe_view","trace_key":null,"probe_id":"lab01_autograd","caption":"独立样例 · 参数更新前的梯度"},"L4_api":[{"sig":"Tensor.backward(gradient=None)","params":[["gradient","标量默认传入单位梯度"]],"line":"loss.backward()","ref":"sol.lab01.manual_sgd"}],"L5_code":{"ref":"lab01.manual_sgd","solution_ref":"sol.lab01.manual_sgd","file":"labs/01_tensor_and_autograd.ipynb","symbol":"x_data","todo_hint":"在反传后检查 w.grad 和 b.grad。"},"L6_tips":{"pitfall":"重复求导会累加到原有梯度。","cpp":"像按相反顺序遍历表达式树，逐层应用链式法则。"},"short":"反向求导","icon":"rotate-ccw"},{"node_id":"pre.sgd_step","title":"参数更新","progress_ids":["sgd_step"],"reuse_note":null,"L1_what":"沿梯度反方向移动一小步，重新拟合直线。","L2_shape":{"inputs":[{"name":"w","dtype":"float32","dims":[[1,"feature"],[1,"feature"]]},{"name":"w.grad","dtype":"float32","dims":[[1,"feature"],[1,"feature"]]}],"outputs":[{"name":"updated","dtype":"float32","dims":[[1,"feature"],[1,"feature"]]}],"changed_roles":[],"note":"更新后斜率仍只有一个元素。"},"L3_view":{"kind":"probe_view","trace_key":null,"probe_id":"lab01_autograd","caption":"独立样例 · 对照更新前后的参数"},"L4_api":[{"sig":"torch.optim.SGD(params, lr)","params":[["lr","每步沿负梯度移动的比例"]],"line":"optimizer = torch.optim.SGD(model.parameters(), lr=0.05)","ref":"sol.lab01.optim_sgd"}],"L5_code":{"ref":"lab01.optim_sgd","solution_ref":"sol.lab01.optim_sgd","file":"labs/01_tensor_and_autograd.ipynb","symbol":"optimizer","todo_hint":"对照手写减法和优化器更新。"},"L6_tips":{"pitfall":"步长过大会越过最低点。","cpp":"像原地执行 w -= lr * grad。"},"short":"参数更新","icon":"arrow-up-circle"}],"loop":{"from":"pre.sgd_step","to":"pre.linear_forward","label":"× 200 步梯度下降"}}]},{"id":"live","side":"right","label":"训练之后 · 实机推理","short_label":"实机推理","tracks":[{"id":"live_loop","title":"逐帧推理与控制","nodes":[{"node_id":"live.capture","title":"截屏","progress_ids":["window_capture"],"reuse_note":null,"L1_what":"从一帧模拟画面认识截屏返回的数据。","L2_shape":{"inputs":[],"outputs":[{"name":"frame_bgr","dtype":"uint8","dims":[[720,"height"],[1280,"width"],[3,"channel"]]}],"changed_roles":["height","width","channel"],"note":"示例帧的颜色顺序是蓝、绿、红。"},"L3_view":{"kind":"probe_view","trace_key":null,"probe_id":"v1_live_perception","caption":"独立样例 · 合成画面，不读取屏幕"},"L4_api":[{"sig":"mss.grab(monitor)","params":[["monitor","指定窗口的像素区域"]],"line":"raw = self._sct.grab(self._region.to_mss_monitor())","ref":"live.capture"}],"L5_code":{"ref":"live.capture","solution_ref":null,"file":"src/io/screen_capture.py","symbol":"WindowScreenCapture.grab","todo_hint":"查看返回的图像和时间戳。"},"L6_tips":{"pitfall":"实际窗口大小可能与示例不同。","cpp":"像拿到一块按行排列的像素缓冲区。"},"short":"截屏","icon":"image-file"},{"node_id":"live.roi","title":"ROI","progress_ids":["roi_crop"],"reuse_note":null,"L1_what":"裁出上下两轨判定窗，转成模型输入。","L2_shape":{"inputs":[{"name":"frame_bgr","dtype":"uint8","dims":[[720,"height"],[1280,"width"],[3,"channel"]]}],"outputs":[{"name":"roi_batch","dtype":"float32","dims":[[2,"batch"],[3,"channel"],[64,"height"],[64,"width"]]}],"changed_roles":["batch","channel","height","width"],"note":"两张切片各自缩放后组成大小为 2 的批。"},"L3_view":{"kind":"probe_view","trace_key":null,"probe_id":"v1_live_perception","caption":"独立样例 · 两轨切片"},"L4_api":[{"sig":"roi.crop(frame_bgr)","params":[["frame_bgr","保留原始分辨率的输入帧"]],"line":"crop_bgr = roi.crop(frame_bgr)","ref":"live.roi"}],"L5_code":{"ref":"live.roi","solution_ref":null,"file":"src/engine/evaluator.py","symbol":"WindowClassifierPerception._crop_to_tensor","todo_hint":"核对裁剪和颜色通道翻转的顺序。"},"L6_tips":{"pitfall":"先按原帧坐标裁剪，再缩放切片。","cpp":"像给图像矩阵指定两个矩形子区域。"},"short":"ROI","icon":"grid"},{"node_id":"live.predict","title":"推理","progress_ids":["window_perception"],"reuse_note":null,"L1_what":"一次前向计算两条轨道各自的类别概率。","L2_shape":{"inputs":[{"name":"roi_batch","dtype":"float32","dims":[[2,"batch"],[3,"channel"],[64,"height"],[64,"width"]]}],"outputs":[{"name":"probabilities","dtype":"float32","dims":[[2,"batch"],[4,"class"]]}],"changed_roles":["channel","height","width","class"],"note":"每条轨道有四个候选类别。"},"L3_view":{"kind":"probe_view","trace_key":null,"probe_id":"v1_live_perception","caption":"独立样例 · 每行概率之和为 1"},"L4_api":[{"sig":"torch.softmax(input, dim)","params":[["dim","最后一维对应类别"]],"line":"probs = torch.softmax(logits, dim=-1).detach().cpu().numpy()","ref":"live.predict"}],"L5_code":{"ref":"live.predict","solution_ref":null,"file":"src/engine/evaluator.py","symbol":"WindowClassifierPerception.predict","todo_hint":"检查上下轨的批内顺序。"},"L6_tips":{"pitfall":"沿最后一维归一化，避免混合不同轨道。","cpp":"像并排处理两条记录，每条返回四个浮点数。"},"short":"推理","icon":"cpu"},{"node_id":"live.control","title":"控制","progress_ids":["v1_rule_controller","input_driver"],"reuse_note":null,"L1_what":"控制器结合预测与历史状态决定动作。","L2_shape":{"inputs":[{"name":"probabilities","dtype":"float32","dims":[[2,"batch"],[4,"class"]]}],"outputs":[],"changed_roles":[],"note":"两条轨道的预测变为数量可变的动作列表。"},"L3_view":{"kind":"probe_view","trace_key":null,"probe_id":"v1_live_controller","caption":"独立样例 · 只演示决策，不发键"},"L4_api":[{"sig":"controller.decide(perc, ts_ms)","params":[["ts_ms","帧时间戳，单位毫秒"]],"line":"actions = controller.decide(perc, ts_ms)","ref":"live.control"}],"L5_code":{"ref":"live.control","solution_ref":null,"file":"scripts/run_ai.py","symbol":"run_ai_loop","todo_hint":"沿时间戳查看连续帧如何影响决策。"},"L6_tips":{"pitfall":"单帧最高概率不足以决定是否重复触发。","cpp":"像保存上一帧状态的有限状态机。"},"short":"控制","icon":"check-circle"}],"loop":{"from":"live.control","to":"live.capture","label":"× 60 FPS 逐帧循环"}}]}]}
+{
+  "schema_version": 3,
+  "dim_roles": {
+    "batch": {
+      "symbol": "B",
+      "label": "批次",
+      "semantic_color": true
+    },
+    "channel": {
+      "symbol": "C",
+      "label": "通道",
+      "semantic_color": true
+    },
+    "height": {
+      "symbol": "H",
+      "label": "高",
+      "semantic_color": true
+    },
+    "width": {
+      "symbol": "W",
+      "label": "宽",
+      "semantic_color": true
+    },
+    "class": {
+      "symbol": "K",
+      "label": "类别",
+      "semantic_color": true
+    },
+    "feature": {
+      "symbol": "D",
+      "label": "特征",
+      "semantic_color": false
+    },
+    "scalar": {
+      "symbol": "()",
+      "label": "标量",
+      "semantic_color": false
+    }
+  },
+  "slots": [
+    {
+      "id": "raw",
+      "short": "原图",
+      "icon": "image-file",
+      "zone": "prep"
+    },
+    {
+      "id": "dataset",
+      "short": "数据集",
+      "icon": "database",
+      "zone": "prep"
+    },
+    {
+      "id": "transform",
+      "short": "预处理",
+      "icon": "sliders",
+      "zone": "prep"
+    },
+    {
+      "id": "batch",
+      "short": "批次",
+      "icon": "layers",
+      "zone": "loop"
+    },
+    {
+      "id": "forward",
+      "short": "前向",
+      "icon": "cpu",
+      "zone": "loop"
+    },
+    {
+      "id": "logits",
+      "short": "得分",
+      "icon": "bar-chart",
+      "zone": "loop"
+    },
+    {
+      "id": "loss",
+      "short": "损失",
+      "icon": "target",
+      "zone": "loop"
+    },
+    {
+      "id": "backward",
+      "short": "反传",
+      "icon": "rotate-ccw",
+      "zone": "loop"
+    },
+    {
+      "id": "step",
+      "short": "更新",
+      "icon": "arrow-up-circle",
+      "zone": "loop"
+    },
+    {
+      "id": "evaluate",
+      "short": "验证",
+      "icon": "check-circle",
+      "zone": "eval"
+    }
+  ],
+  "topology": {
+    "main_order": [
+      "raw",
+      "dataset",
+      "transform",
+      "batch",
+      "forward",
+      "logits",
+      "loss",
+      "backward",
+      "step"
+    ],
+    "loop": {
+      "from": "step",
+      "to": "batch"
+    },
+    "eval_branch": {
+      "from": "step",
+      "to": "evaluate",
+      "badge": "model.eval() + inference_mode()"
+    }
+  },
+  "stages": [
+    {
+      "id": "lab02",
+      "label": "Lab 02 · MLP",
+      "short_label": "Lab 02",
+      "subtitle": "Fashion-MNIST 28×28 灰度 10 分类",
+      "classes": [
+        "T 恤",
+        "裤子",
+        "套头衫",
+        "连衣裙",
+        "外套",
+        "凉鞋",
+        "衬衫",
+        "运动鞋",
+        "包",
+        "短靴"
+      ],
+      "classes_en": [
+        "T-shirt",
+        "Trouser",
+        "Pullover",
+        "Dress",
+        "Coat",
+        "Sandal",
+        "Shirt",
+        "Sneaker",
+        "Bag",
+        "Boot"
+      ],
+      "default_seed": 42,
+      "batch_size": 64,
+      "epochs": 5,
+      "expected_batches": 94,
+      "last_batch_size": 48,
+      "loop_label_template": "× 每轮 {batches} 个 batch / × {epochs} 个 epoch",
+      "task_ids": [
+        "fashion_dataset",
+        "dataloader_batch",
+        "simple_mlp",
+        "cross_entropy",
+        "train_loop",
+        "eval_loop"
+      ],
+      "bindings": {
+        "raw": {
+          "node_id": "lab02.raw",
+          "title": "Fashion-MNIST 原图",
+          "progress_ids": [],
+          "reuse_note": null,
+          "L1_what": "数据集里的一张图：28 × 28 个整数，每个数是一个像素的亮度。",
+          "L2_shape": {
+            "inputs": [],
+            "outputs": [
+              {
+                "name": "raw",
+                "dtype": "uint8",
+                "dims": [
+                  [
+                    28,
+                    "height"
+                  ],
+                  [
+                    28,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "height",
+              "width"
+            ],
+            "note": "每个格子只存一个亮度值，范围为 0 到 255。"
+          },
+          "L3_view": {
+            "kind": "image_raw",
+            "trace_key": "raw",
+            "probe_id": null,
+            "caption": "移动指针，查看像素坐标与原始数值"
+          },
+          "L4_api": [
+            {
+              "sig": "FashionMNIST(root, train, download, transform)",
+              "params": [
+                [
+                  "train",
+                  "True 选训练集，False 选测试集"
+                ]
+              ],
+              "line": "train_full = datasets.FashionMNIST(root=\"./_lab_data\", train=True, download=True, transform=tf)",
+              "ref": "sol.lab02.setup"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab02.setup",
+            "solution_ref": "sol.lab02.setup",
+            "file": "labs/02_mlp_mnist_pipeline.ipynb",
+            "symbol": "train_ds",
+            "todo_hint": "找到训练集的读取位置。"
+          },
+          "L6_tips": {
+            "pitfall": "黑色对应 0，白色对应 255。此时还没有批次维。",
+            "cpp": "像逐行读取 unsigned char 数组，每个元素占一个字节。"
+          }
+        },
+        "dataset": {
+          "node_id": "lab02.dataset",
+          "title": "按下标取样",
+          "progress_ids": [
+            "fashion_dataset"
+          ],
+          "reuse_note": null,
+          "L1_what": "用一个下标找出一张图和它的正确类别。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "index",
+                "dtype": "int64",
+                "dims": []
+              }
+            ],
+            "outputs": [
+              {
+                "name": "raw",
+                "dtype": "uint8",
+                "dims": [
+                  [
+                    28,
+                    "height"
+                  ],
+                  [
+                    28,
+                    "width"
+                  ]
+                ]
+              },
+              {
+                "name": "label",
+                "dtype": "int64",
+                "dims": []
+              }
+            ],
+            "changed_roles": [
+              "height",
+              "width"
+            ],
+            "note": "这里展示变换前的图，取样返回时已应用预处理。"
+          },
+          "L3_view": {
+            "kind": "dataset_sample",
+            "trace_key": "dataset",
+            "probe_id": null,
+            "caption": "对照类别表，看看标签编号代表什么"
+          },
+          "L4_api": [
+            {
+              "sig": "Subset(dataset, indices)",
+              "params": [
+                [
+                  "indices",
+                  "只保留前 6000 个训练下标"
+                ]
+              ],
+              "line": "train_ds = Subset(train_full, range(6000))",
+              "ref": "sol.lab02.setup"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab02.setup",
+            "solution_ref": "sol.lab02.setup",
+            "file": "labs/02_mlp_mnist_pipeline.ipynb",
+            "symbol": "train_ds",
+            "todo_hint": "检查取样下标和标签是否一一对应。"
+          },
+          "L6_tips": {
+            "pitfall": "标签是类别编号。样本下标只标记它在数据集中的位置。",
+            "cpp": "像 vector 的 operator[]，返回图像和整数构成的 pair。"
+          }
+        },
+        "transform": {
+          "node_id": "lab02.transform",
+          "title": "像素变换",
+          "progress_ids": [],
+          "reuse_note": null,
+          "L1_what": "把灰度值除以 255，再以 0.5 为中心缩放。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "raw",
+                "dtype": "uint8",
+                "dims": [
+                  [
+                    28,
+                    "height"
+                  ],
+                  [
+                    28,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "image",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    1,
+                    "channel"
+                  ],
+                  [
+                    28,
+                    "height"
+                  ],
+                  [
+                    28,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "channel"
+            ],
+            "note": "补出一个灰度通道，像素变为 −1 到 1 的浮点数。"
+          },
+          "L3_view": {
+            "kind": "transform_compare",
+            "trace_key": "transform",
+            "probe_id": null,
+            "caption": "比较原始图与变换预览，观察像素分布"
+          },
+          "L4_api": [
+            {
+              "sig": "Normalize(mean, std)",
+              "params": [
+                [
+                  "std",
+                  "减去均值后除以标准差"
+                ]
+              ],
+              "line": "tf = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.5,), (0.5,))])",
+              "ref": "sol.lab02.setup"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab02.setup",
+            "solution_ref": "sol.lab02.setup",
+            "file": "labs/02_mlp_mnist_pipeline.ipynb",
+            "symbol": "train_ds",
+            "todo_hint": "对照训练和验证使用的变换。"
+          },
+          "L6_tips": {
+            "pitfall": "除以 255 只做一次，重复缩放会让亮度挤在一起。",
+            "cpp": "相当于逐通道计算 (float(pixel)/255 - mean) / std。"
+          }
+        },
+        "batch": {
+          "node_id": "lab02.batch",
+          "title": "组装一个批次",
+          "progress_ids": [
+            "dataloader_batch"
+          ],
+          "reuse_note": null,
+          "L1_what": "把 64 张图摞成一批，同时收集各自的标签。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "image",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    1,
+                    "channel"
+                  ],
+                  [
+                    28,
+                    "height"
+                  ],
+                  [
+                    28,
+                    "width"
+                  ]
+                ]
+              },
+              {
+                "name": "label",
+                "dtype": "int64",
+                "dims": []
+              }
+            ],
+            "outputs": [
+              {
+                "name": "images",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    1,
+                    "channel"
+                  ],
+                  [
+                    28,
+                    "height"
+                  ],
+                  [
+                    28,
+                    "width"
+                  ]
+                ]
+              },
+              {
+                "name": "labels",
+                "dtype": "int64",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "batch"
+            ],
+            "note": "图像和标签都在最前面多出批次维 B。"
+          },
+          "L3_view": {
+            "kind": "batch_stack",
+            "trace_key": "batch",
+            "probe_id": null,
+            "caption": "高亮图和另外 63 张图共同参与训练"
+          },
+          "L4_api": [
+            {
+              "sig": "DataLoader(dataset, batch_size, shuffle)",
+              "params": [
+                [
+                  "shuffle",
+                  "训练每轮重新打乱样本"
+                ]
+              ],
+              "line": "train_loader = DataLoader(train_ds, batch_size=64, shuffle=True)",
+              "ref": "sol.lab02.loader"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab02.loader",
+            "solution_ref": "sol.lab02.loader",
+            "file": "labs/02_mlp_mnist_pipeline.ipynb",
+            "symbol": "train_loader",
+            "todo_hint": "训练打乱顺序，验证保持固定顺序。"
+          },
+          "L6_tips": {
+            "pitfall": "最后一批可能不足 64 张。统计准确率要按实际样本数计算。",
+            "cpp": "像把一组大小相同的数组按顺序写入连续缓冲区。"
+          }
+        },
+        "forward": {
+          "node_id": "lab02.forward",
+          "title": "SimpleMLP 前向传播",
+          "progress_ids": [
+            "simple_mlp"
+          ],
+          "reuse_note": null,
+          "L1_what": "把每张图展平，再让隐藏层组合像素特征。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "images",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    1,
+                    "channel"
+                  ],
+                  [
+                    28,
+                    "height"
+                  ],
+                  [
+                    28,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "flat",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    784,
+                    "feature"
+                  ]
+                ]
+              },
+              {
+                "name": "hidden",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    256,
+                    "feature"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "channel",
+              "height",
+              "width",
+              "feature"
+            ],
+            "note": "每张图从 784 个像素变为 256 个隐藏激活。"
+          },
+          "L3_view": {
+            "kind": "flatten_mlp",
+            "trace_key": "forward",
+            "probe_id": null,
+            "caption": "展平后的像素和随机丢弃前的激活"
+          },
+          "L4_api": [
+            {
+              "sig": "nn.Flatten(start_dim=1)",
+              "params": [
+                [
+                  "start_dim",
+                  "从第 1 维展开，保留批次"
+                ]
+              ],
+              "line": "nn.Flatten(),",
+              "ref": "sol.lab02.mlp"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab02.mlp",
+            "solution_ref": "sol.lab02.mlp",
+            "file": "labs/02_mlp_mnist_pipeline.ipynb",
+            "symbol": "SimpleMLP",
+            "todo_hint": "核对输入尺寸、层的先后顺序与返回值。"
+          },
+          "L6_tips": {
+            "pitfall": "展平要保留批次维，避免把不同图片连成一条向量。",
+            "cpp": "像把数组改成每行一张图的矩阵，再做矩阵乘法。"
+          }
+        },
+        "logits": {
+          "node_id": "lab02.logits",
+          "title": "分类头的原始得分",
+          "progress_ids": [
+            "simple_mlp"
+          ],
+          "reuse_note": null,
+          "L1_what": "分类头把图像特征转换成 10 个类别得分。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "hidden",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    256,
+                    "feature"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "logits",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    10,
+                    "class"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "feature",
+              "class"
+            ],
+            "note": "每张图从 256 个特征得到 10 个分数，批次大小不变。"
+          },
+          "L3_view": {
+            "kind": "logits_bars",
+            "trace_key": "logits",
+            "probe_id": null,
+            "caption": "最高分对应预测类别，切换概率看相对差距"
+          },
+          "L4_api": [
+            {
+              "sig": "nn.Linear(in_features, out_features)",
+              "params": [
+                [
+                  "out_features",
+                  "每张图输出十个得分"
+                ]
+              ],
+              "line": "nn.Linear(hidden_dim, 10),",
+              "ref": "sol.lab02.mlp"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab02.mlp",
+            "solution_ref": "sol.lab02.mlp",
+            "file": "labs/02_mlp_mnist_pipeline.ipynb",
+            "symbol": "SimpleMLP",
+            "todo_hint": "核对最后一个线性层的输出维度。"
+          },
+          "L6_tips": {
+            "pitfall": "原始得分可以为负，交给交叉熵前无需自己做 Softmax。",
+            "cpp": "像为每个类别各做一次内积并加上偏置。"
+          }
+        },
+        "loss": {
+          "node_id": "lab02.loss",
+          "title": "交叉熵损失",
+          "progress_ids": [
+            "cross_entropy"
+          ],
+          "reuse_note": null,
+          "L1_what": "正确类别的预测概率越低，交叉熵给出的惩罚越大。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "logits",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    10,
+                    "class"
+                  ]
+                ]
+              },
+              {
+                "name": "labels",
+                "dtype": "int64",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "loss",
+                "dtype": "float32",
+                "dims": []
+              }
+            ],
+            "changed_roles": [
+              "batch",
+              "class",
+              "scalar"
+            ],
+            "note": "每张图得到一个损失，再归约成一个标量。"
+          },
+          "L3_view": {
+            "kind": "loss_scalar",
+            "trace_key": "loss",
+            "probe_id": null,
+            "caption": "对照均匀猜测基线，区分单图与整批损失"
+          },
+          "L4_api": [
+            {
+              "sig": "nn.CrossEntropyLoss(reduction='mean')",
+              "params": [
+                [
+                  "reduction",
+                  "默认求整批平均损失"
+                ]
+              ],
+              "line": "criterion = nn.CrossEntropyLoss()",
+              "ref": "sol.lab02.train_call"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab02.train_call",
+            "solution_ref": "sol.lab02.train_call",
+            "file": "labs/02_mlp_mnist_pipeline.ipynb",
+            "symbol": "criterion",
+            "todo_hint": "检查传入的得分和整数标签。"
+          },
+          "L6_tips": {
+            "pitfall": "标签应为一维整数张量，每个元素都是类别下标。",
+            "cpp": "像先逐行取正确类的负对数概率，再用累加器求平均。"
+          }
+        },
+        "backward": {
+          "node_id": "lab02.backward",
+          "title": "反向传播",
+          "progress_ids": [
+            "train_loop"
+          ],
+          "reuse_note": null,
+          "L1_what": "清空旧梯度，再沿计算图求损失对各参数的导数。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "loss",
+                "dtype": "float32",
+                "dims": []
+              }
+            ],
+            "outputs": [
+              {
+                "name": "weight.grad",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    256,
+                    "feature"
+                  ],
+                  [
+                    784,
+                    "feature"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "feature"
+            ],
+            "note": "每个参数都有一份与它同形状的梯度，这里看首层。"
+          },
+          "L3_view": {
+            "kind": "grad_panel",
+            "trace_key": "backward",
+            "probe_id": null,
+            "caption": "各层梯度大小与整批损失对首层权重的导数"
+          },
+          "L4_api": [
+            {
+              "sig": "Tensor.backward(gradient=None)",
+              "params": [
+                [
+                  "gradient",
+                  "标量损失默认从 1 开始求导"
+                ]
+              ],
+              "line": "loss.backward()",
+              "ref": "sol.lab02.train_fn"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab02.train_fn",
+            "solution_ref": "sol.lab02.train_fn",
+            "file": "labs/02_mlp_mnist_pipeline.ipynb",
+            "symbol": "train_one_epoch",
+            "todo_hint": "核对清梯度、反传和更新的先后顺序。"
+          },
+          "L6_tips": {
+            "pitfall": "热力图反映整批样本的影响，不能当成单张图的重要性图。",
+            "cpp": "像给每个参数配一个累加器，下一批开始前要清空。"
+          }
+        },
+        "step": {
+          "node_id": "lab02.step",
+          "title": "AdamW 更新",
+          "progress_ids": [
+            "train_loop"
+          ],
+          "reuse_note": null,
+          "L1_what": "AdamW 根据梯度和历史统计量调整模型参数。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "weight",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    256,
+                    "feature"
+                  ],
+                  [
+                    784,
+                    "feature"
+                  ]
+                ]
+              },
+              {
+                "name": "weight.grad",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    256,
+                    "feature"
+                  ],
+                  [
+                    784,
+                    "feature"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "updated",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    256,
+                    "feature"
+                  ],
+                  [
+                    784,
+                    "feature"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [],
+            "note": "更新只改变数值，参数矩阵的尺寸不变。"
+          },
+          "L3_view": {
+            "kind": "param_delta",
+            "trace_key": "step",
+            "probe_id": null,
+            "caption": "固定同一批图和随机掩码，比较更新前后的损失"
+          },
+          "L4_api": [
+            {
+              "sig": "AdamW.step(closure=None)",
+              "params": [
+                [
+                  "closure",
+                  "此处直接使用已算出的梯度"
+                ]
+              ],
+              "line": "optimizer.step()",
+              "ref": "sol.lab02.train_fn"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab02.train_fn",
+            "solution_ref": "sol.lab02.train_fn",
+            "file": "labs/02_mlp_mnist_pipeline.ipynb",
+            "symbol": "train_one_epoch",
+            "todo_hint": "确认反传完成后只更新一次。"
+          },
+          "L6_tips": {
+            "pitfall": "单步损失可能上升，判断训练效果还需要观察多轮验证结果。",
+            "cpp": "像通过引用原地修改数组，优化器还保存每个元素的历史状态。"
+          }
+        },
+        "evaluate": {
+          "node_id": "lab02.evaluate",
+          "title": "独立验证批",
+          "progress_ids": [
+            "eval_loop"
+          ],
+          "reuse_note": null,
+          "L1_what": "换一批验证图，检查模型面对新样本时的表现。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "images",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    1,
+                    "channel"
+                  ],
+                  [
+                    28,
+                    "height"
+                  ],
+                  [
+                    28,
+                    "width"
+                  ]
+                ]
+              },
+              {
+                "name": "labels",
+                "dtype": "int64",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "accuracy",
+                "dtype": "float32",
+                "dims": []
+              }
+            ],
+            "changed_roles": [
+              "batch",
+              "scalar"
+            ],
+            "note": "按图取最高分的类别，再汇总为整批指标。"
+          },
+          "L3_view": {
+            "kind": "eval_branch",
+            "trace_key": "evaluate",
+            "probe_id": null,
+            "caption": "验证首图预测与整批指标，核对模型有无改变"
+          },
+          "L4_api": [
+            {
+              "sig": "model.eval()",
+              "params": [
+                [
+                  "model",
+                  "切换到验证模式，关闭随机丢弃"
+                ]
+              ],
+              "line": "model.eval()",
+              "ref": "sol.lab02.eval_fn"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab02.eval_fn",
+            "solution_ref": "sol.lab02.eval_fn",
+            "file": "labs/02_mlp_mnist_pipeline.ipynb",
+            "symbol": "evaluate",
+            "todo_hint": "检查验证模式和禁用梯度是否同时生效。"
+          },
+          "L6_tips": {
+            "pitfall": "eval() 改变随机丢弃等层的行为，禁用求导还需要 inference_mode()。",
+            "cpp": "像用只读参数跑一遍测试集，单独累计正确次数。"
+          }
+        }
+      }
+    },
+    {
+      "id": "lab03",
+      "label": "Lab 03 · CNN",
+      "short_label": "Lab 03",
+      "subtitle": "CIFAR-10 32×32 彩色 10 分类",
+      "classes": [
+        "飞机",
+        "汽车",
+        "鸟",
+        "猫",
+        "鹿",
+        "狗",
+        "青蛙",
+        "马",
+        "船",
+        "卡车"
+      ],
+      "classes_en": [
+        "Airplane",
+        "Automobile",
+        "Bird",
+        "Cat",
+        "Deer",
+        "Dog",
+        "Frog",
+        "Horse",
+        "Ship",
+        "Truck"
+      ],
+      "default_seed": 42,
+      "batch_size": 64,
+      "epochs": 6,
+      "expected_batches": 125,
+      "last_batch_size": 64,
+      "loop_label_template": "× 每轮 {batches} 个 batch / × {epochs} 个 epoch",
+      "task_ids": [
+        "cifar_transforms",
+        "conv_stage1",
+        "conv_stage2_3",
+        "adaptive_avg_pool",
+        "linear_head"
+      ],
+      "bindings": {
+        "raw": {
+          "node_id": "lab03.raw",
+          "title": "CIFAR-10 原图",
+          "progress_ids": [],
+          "reuse_note": null,
+          "L1_what": "CIFAR-10里的一张图：每个像素存红、绿、蓝三个整数。",
+          "L2_shape": {
+            "inputs": [],
+            "outputs": [
+              {
+                "name": "raw",
+                "dtype": "uint8",
+                "dims": [
+                  [
+                    32,
+                    "height"
+                  ],
+                  [
+                    32,
+                    "width"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "height",
+              "width",
+              "channel"
+            ],
+            "note": "每个像素按红、绿、蓝顺序保存三个整数。"
+          },
+          "L3_view": {
+            "kind": "image_raw",
+            "trace_key": "raw",
+            "probe_id": null,
+            "caption": "移动指针，查看像素坐标与原始数值"
+          },
+          "L4_api": [
+            {
+              "sig": "CIFAR10(root, train, download, transform)",
+              "params": [
+                [
+                  "root",
+                  "本地数据目录"
+                ]
+              ],
+              "line": "train_full = datasets.CIFAR10(root=\"./_lab_data\", train=True, download=True, transform=train_tf)",
+              "ref": "sol.lab03.setup"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab03.setup",
+            "solution_ref": "sol.lab03.setup",
+            "file": "labs/03_cnn_cifar10_visual.ipynb",
+            "symbol": "train_tf",
+            "todo_hint": "找到训练集的读取位置。"
+          },
+          "L6_tips": {
+            "pitfall": "彩色图像的通道顺序决定颜色，读取时先核对 RGB。",
+            "cpp": "像逐行读取 unsigned char 数组，每个元素占一个字节。"
+          }
+        },
+        "dataset": {
+          "node_id": "lab03.dataset",
+          "title": "按下标取样",
+          "progress_ids": [],
+          "reuse_note": null,
+          "L1_what": "用一个下标找出一张图和它的正确类别。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "index",
+                "dtype": "int64",
+                "dims": []
+              }
+            ],
+            "outputs": [
+              {
+                "name": "raw",
+                "dtype": "uint8",
+                "dims": [
+                  [
+                    32,
+                    "height"
+                  ],
+                  [
+                    32,
+                    "width"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ]
+                ]
+              },
+              {
+                "name": "label",
+                "dtype": "int64",
+                "dims": []
+              }
+            ],
+            "changed_roles": [
+              "height",
+              "width",
+              "channel"
+            ],
+            "note": "这里展示变换前的图，取样返回时已应用预处理。"
+          },
+          "L3_view": {
+            "kind": "dataset_sample",
+            "trace_key": "dataset",
+            "probe_id": null,
+            "caption": "对照类别表，看看标签编号代表什么"
+          },
+          "L4_api": [
+            {
+              "sig": "Subset(dataset, indices)",
+              "params": [
+                [
+                  "indices",
+                  "只使用前 8000 张训练图"
+                ]
+              ],
+              "line": "train_loader = DataLoader(Subset(train_full, range(8000)), batch_size=64, shuffle=True)",
+              "ref": "sol.lab03.setup"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab03.setup",
+            "solution_ref": "sol.lab03.setup",
+            "file": "labs/03_cnn_cifar10_visual.ipynb",
+            "symbol": "train_tf",
+            "todo_hint": "检查取样下标和标签是否一一对应。"
+          },
+          "L6_tips": {
+            "pitfall": "标签是类别编号。样本下标只标记它在数据集中的位置。",
+            "cpp": "像 vector 的 operator[]，返回图像和整数构成的 pair。"
+          }
+        },
+        "transform": {
+          "node_id": "lab03.transform",
+          "title": "像素变换",
+          "progress_ids": [
+            "cifar_transforms"
+          ],
+          "reuse_note": null,
+          "L1_what": "对训练图做随机增强，再按颜色通道分别标准化。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "raw",
+                "dtype": "uint8",
+                "dims": [
+                  [
+                    32,
+                    "height"
+                  ],
+                  [
+                    32,
+                    "width"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "image",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    32,
+                    "height"
+                  ],
+                  [
+                    32,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "channel"
+            ],
+            "note": "把末尾的三个颜色通道移到最前。"
+          },
+          "L3_view": {
+            "kind": "transform_compare",
+            "trace_key": "transform",
+            "probe_id": null,
+            "caption": "比较原始图与变换预览，观察像素分布"
+          },
+          "L4_api": [
+            {
+              "sig": "ColorJitter(brightness, contrast)",
+              "params": [
+                [
+                  "brightness",
+                  "亮度因子在 0.8 到 1.2 间抽取"
+                ]
+              ],
+              "line": "transforms.ColorJitter(brightness=0.2, contrast=0.2),",
+              "ref": "sol.lab03.setup"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab03.setup",
+            "solution_ref": "sol.lab03.setup",
+            "file": "labs/03_cnn_cifar10_visual.ipynb",
+            "symbol": "train_tf",
+            "todo_hint": "对照训练和验证使用的变换。"
+          },
+          "L6_tips": {
+            "pitfall": "验证时去掉随机增强，保留训练时的标准化参数。",
+            "cpp": "相当于逐通道计算 (float(pixel)/255 - mean) / std。"
+          }
+        },
+        "batch": {
+          "node_id": "lab03.batch",
+          "title": "组装一个批次",
+          "progress_ids": [],
+          "reuse_note": null,
+          "L1_what": "把 64 张图摞成一批，同时收集各自的标签。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "image",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    32,
+                    "height"
+                  ],
+                  [
+                    32,
+                    "width"
+                  ]
+                ]
+              },
+              {
+                "name": "label",
+                "dtype": "int64",
+                "dims": []
+              }
+            ],
+            "outputs": [
+              {
+                "name": "images",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    32,
+                    "height"
+                  ],
+                  [
+                    32,
+                    "width"
+                  ]
+                ]
+              },
+              {
+                "name": "labels",
+                "dtype": "int64",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "batch"
+            ],
+            "note": "图像和标签都在最前面多出批次维 B。"
+          },
+          "L3_view": {
+            "kind": "batch_stack",
+            "trace_key": "batch",
+            "probe_id": null,
+            "caption": "高亮图和另外 63 张图共同参与训练"
+          },
+          "L4_api": [
+            {
+              "sig": "DataLoader(dataset, batch_size, shuffle)",
+              "params": [
+                [
+                  "batch_size",
+                  "每批最多取 64 张"
+                ]
+              ],
+              "line": "train_loader = DataLoader(Subset(train_full, range(8000)), batch_size=64, shuffle=True)",
+              "ref": "sol.lab03.setup"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab03.setup",
+            "solution_ref": "sol.lab03.setup",
+            "file": "labs/03_cnn_cifar10_visual.ipynb",
+            "symbol": "train_tf",
+            "todo_hint": "训练打乱顺序，验证保持固定顺序。"
+          },
+          "L6_tips": {
+            "pitfall": "最后一批可能不足 64 张。统计准确率要按实际样本数计算。",
+            "cpp": "像把一组大小相同的数组按顺序写入连续缓冲区。"
+          }
+        },
+        "forward": {
+          "node_id": "lab03.forward",
+          "title": "MiniCIFARCNN 前向传播",
+          "progress_ids": [
+            "conv_stage1",
+            "conv_stage2_3",
+            "adaptive_avg_pool"
+          ],
+          "reuse_note": null,
+          "L1_what": "卷积提取局部特征，池化逐级缩小特征图。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "images",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    32,
+                    "height"
+                  ],
+                  [
+                    32,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "pooled",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    128,
+                    "channel"
+                  ],
+                  [
+                    1,
+                    "height"
+                  ],
+                  [
+                    1,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "channel",
+              "height",
+              "width"
+            ],
+            "note": "空间边长逐次减半，最后每张图留下 128 个通道均值。"
+          },
+          "L3_view": {
+            "kind": "fmap_strip",
+            "trace_key": "forward",
+            "probe_id": null,
+            "caption": "每级前四个通道与全局平均池化结果"
+          },
+          "L4_api": [
+            {
+              "sig": "nn.AdaptiveAvgPool2d(output_size)",
+              "params": [
+                [
+                  "output_size",
+                  "每个通道取一个空间平均值"
+                ]
+              ],
+              "line": "self.pool = nn.AdaptiveAvgPool2d((1, 1))",
+              "ref": "sol.lab03.cnn"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab03.cnn",
+            "solution_ref": "sol.lab03.cnn",
+            "file": "labs/03_cnn_cifar10_visual.ipynb",
+            "symbol": "MiniCIFARCNN",
+            "todo_hint": "核对输入尺寸、层的先后顺序与返回值。"
+          },
+          "L6_tips": {
+            "pitfall": "各通道预览分别缩放亮度，不能直接用亮度比较激活大小。",
+            "cpp": "像用小矩阵滑过图像，每到一处就计算一次点积。"
+          }
+        },
+        "logits": {
+          "node_id": "lab03.logits",
+          "title": "分类头的原始得分",
+          "progress_ids": [
+            "linear_head"
+          ],
+          "reuse_note": null,
+          "L1_what": "分类头把图像特征转换成 10 个类别得分。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "pooled",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    128,
+                    "channel"
+                  ],
+                  [
+                    1,
+                    "height"
+                  ],
+                  [
+                    1,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "logits",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    10,
+                    "class"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "channel",
+              "height",
+              "width",
+              "class"
+            ],
+            "note": "每张图从 128 个特征得到 10 个分数，批次大小不变。"
+          },
+          "L3_view": {
+            "kind": "logits_bars",
+            "trace_key": "logits",
+            "probe_id": null,
+            "caption": "最高分对应预测类别，切换概率看相对差距"
+          },
+          "L4_api": [
+            {
+              "sig": "nn.Linear(in_features, out_features)",
+              "params": [
+                [
+                  "in_features",
+                  "池化后有 128 个特征"
+                ]
+              ],
+              "line": "nn.Linear(128, num_classes),",
+              "ref": "sol.lab03.cnn"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab03.cnn",
+            "solution_ref": "sol.lab03.cnn",
+            "file": "labs/03_cnn_cifar10_visual.ipynb",
+            "symbol": "MiniCIFARCNN",
+            "todo_hint": "核对最后一个线性层的输出维度。"
+          },
+          "L6_tips": {
+            "pitfall": "原始得分可以为负，交给交叉熵前无需自己做 Softmax。",
+            "cpp": "像为每个类别各做一次内积并加上偏置。"
+          }
+        },
+        "loss": {
+          "node_id": "lab03.loss",
+          "title": "交叉熵损失",
+          "progress_ids": [],
+          "reuse_note": "本阶段训练与验证循环由仓库提供，核心五步与 Lab 02 完全一致。",
+          "L1_what": "正确类别的预测概率越低，交叉熵给出的惩罚越大。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "logits",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    10,
+                    "class"
+                  ]
+                ]
+              },
+              {
+                "name": "labels",
+                "dtype": "int64",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "loss",
+                "dtype": "float32",
+                "dims": []
+              }
+            ],
+            "changed_roles": [
+              "batch",
+              "class",
+              "scalar"
+            ],
+            "note": "每张图得到一个损失，再归约成一个标量。"
+          },
+          "L3_view": {
+            "kind": "loss_scalar",
+            "trace_key": "loss",
+            "probe_id": null,
+            "caption": "对照均匀猜测基线，区分单图与整批损失"
+          },
+          "L4_api": [
+            {
+              "sig": "criterion(input, target)",
+              "params": [
+                [
+                  "target",
+                  "每张图的正确类别编号"
+                ]
+              ],
+              "line": "loss = criterion(logits, labels)",
+              "ref": "sol.lab03.loop"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab03.loop",
+            "solution_ref": "sol.lab03.loop",
+            "file": "labs/03_cnn_cifar10_visual.ipynb",
+            "symbol": "criterion",
+            "todo_hint": "检查传入的得分和整数标签。"
+          },
+          "L6_tips": {
+            "pitfall": "标签应为一维整数张量，每个元素都是类别下标。",
+            "cpp": "像先逐行取正确类的负对数概率，再用累加器求平均。"
+          }
+        },
+        "backward": {
+          "node_id": "lab03.backward",
+          "title": "反向传播",
+          "progress_ids": [],
+          "reuse_note": "本阶段训练与验证循环由仓库提供，核心五步与 Lab 02 完全一致。",
+          "L1_what": "清空旧梯度，再沿计算图求损失对各参数的导数。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "loss",
+                "dtype": "float32",
+                "dims": []
+              }
+            ],
+            "outputs": [
+              {
+                "name": "weight.grad",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    32,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "height"
+                  ],
+                  [
+                    3,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "channel",
+              "height",
+              "width"
+            ],
+            "note": "每个参数都有一份与它同形状的梯度，这里看首层。"
+          },
+          "L3_view": {
+            "kind": "grad_panel",
+            "trace_key": "backward",
+            "probe_id": null,
+            "caption": "各层梯度大小与整批损失对首层权重的导数"
+          },
+          "L4_api": [
+            {
+              "sig": "Tensor.backward(gradient=None)",
+              "params": [
+                [
+                  "gradient",
+                  "沿计算图把导数传回卷积层"
+                ]
+              ],
+              "line": "loss.backward()",
+              "ref": "sol.lab03.loop"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab03.loop",
+            "solution_ref": "sol.lab03.loop",
+            "file": "labs/03_cnn_cifar10_visual.ipynb",
+            "symbol": "criterion",
+            "todo_hint": "核对清梯度、反传和更新的先后顺序。"
+          },
+          "L6_tips": {
+            "pitfall": "热力图反映整批样本的影响，不能当成单张图的重要性图。",
+            "cpp": "像给每个参数配一个累加器，下一批开始前要清空。"
+          }
+        },
+        "step": {
+          "node_id": "lab03.step",
+          "title": "AdamW 更新",
+          "progress_ids": [],
+          "reuse_note": "本阶段训练与验证循环由仓库提供，核心五步与 Lab 02 完全一致。",
+          "L1_what": "AdamW 根据梯度和历史统计量调整模型参数。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "weight",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    32,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "height"
+                  ],
+                  [
+                    3,
+                    "width"
+                  ]
+                ]
+              },
+              {
+                "name": "weight.grad",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    32,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "height"
+                  ],
+                  [
+                    3,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "updated",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    32,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "height"
+                  ],
+                  [
+                    3,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [],
+            "note": "更新只改变数值，参数矩阵的尺寸不变。"
+          },
+          "L3_view": {
+            "kind": "param_delta",
+            "trace_key": "step",
+            "probe_id": null,
+            "caption": "固定同一批图和随机掩码，比较更新前后的损失"
+          },
+          "L4_api": [
+            {
+              "sig": "AdamW(params, lr, weight_decay)",
+              "params": [
+                [
+                  "weight_decay",
+                  "独立于梯度的权重衰减系数"
+                ]
+              ],
+              "line": "optimizer = torch.optim.AdamW(cnn.parameters(), lr=1e-3, weight_decay=1e-4)",
+              "ref": "sol.lab03.loop"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab03.loop",
+            "solution_ref": "sol.lab03.loop",
+            "file": "labs/03_cnn_cifar10_visual.ipynb",
+            "symbol": "criterion",
+            "todo_hint": "确认反传完成后只更新一次。"
+          },
+          "L6_tips": {
+            "pitfall": "单步损失可能上升，判断训练效果还需要观察多轮验证结果。",
+            "cpp": "像通过引用原地修改数组，优化器还保存每个元素的历史状态。"
+          }
+        },
+        "evaluate": {
+          "node_id": "lab03.evaluate",
+          "title": "独立验证批",
+          "progress_ids": [],
+          "reuse_note": "本阶段训练与验证循环由仓库提供，核心五步与 Lab 02 完全一致。",
+          "L1_what": "换一批验证图，检查模型面对新样本时的表现。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "images",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    32,
+                    "height"
+                  ],
+                  [
+                    32,
+                    "width"
+                  ]
+                ]
+              },
+              {
+                "name": "labels",
+                "dtype": "int64",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "accuracy",
+                "dtype": "float32",
+                "dims": []
+              }
+            ],
+            "changed_roles": [
+              "batch",
+              "scalar"
+            ],
+            "note": "按图取最高分的类别，再汇总为整批指标。"
+          },
+          "L3_view": {
+            "kind": "eval_branch",
+            "trace_key": "evaluate",
+            "probe_id": null,
+            "caption": "验证首图预测与整批指标，核对模型有无改变"
+          },
+          "L4_api": [
+            {
+              "sig": "Tensor.argmax(dim)",
+              "params": [
+                [
+                  "dim",
+                  "沿类别维选最高分的位置"
+                ]
+              ],
+              "line": "preds = cnn(imgs).argmax(dim=1)",
+              "ref": "sol.lab03.loop"
+            }
+          ],
+          "L5_code": {
+            "ref": "lab03.loop",
+            "solution_ref": "sol.lab03.loop",
+            "file": "labs/03_cnn_cifar10_visual.ipynb",
+            "symbol": "criterion",
+            "todo_hint": "检查验证模式和禁用梯度是否同时生效。"
+          },
+          "L6_tips": {
+            "pitfall": "eval() 改变随机丢弃等层的行为，禁用求导还需要 inference_mode()。",
+            "cpp": "像用只读参数跑一遍测试集，单独累计正确次数。"
+          }
+        }
+      }
+    },
+    {
+      "id": "v1",
+      "label": "V1 · 实机训练",
+      "short_label": "V1",
+      "subtitle": "判定窗 64×64 彩色 4 分类",
+      "classes": [
+        "empty",
+        "hit",
+        "gear",
+        "hold"
+      ],
+      "classes_en": [
+        "empty",
+        "hit",
+        "gear",
+        "hold"
+      ],
+      "default_seed": 42,
+      "batch_size": 64,
+      "epochs": 30,
+      "expected_batches": null,
+      "last_batch_size": null,
+      "loop_label_template": "× 每轮 {batches} 个 batch / × {epochs} 个 epoch",
+      "task_ids": [
+        "musedash_dataset",
+        "v1_transforms",
+        "simple_musedash_cnn",
+        "class_weights",
+        "trainer_amp_loop",
+        "checkpoint_eval"
+      ],
+      "bindings": {
+        "raw": {
+          "node_id": "v1.raw",
+          "title": "判定窗切片 原图",
+          "progress_ids": [],
+          "reuse_note": null,
+          "L1_what": "判定窗切片里的一张图：每个像素存红、绿、蓝三个整数。",
+          "L2_shape": {
+            "inputs": [],
+            "outputs": [
+              {
+                "name": "raw",
+                "dtype": "uint8",
+                "dims": [
+                  [
+                    96,
+                    "height"
+                  ],
+                  [
+                    96,
+                    "width"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "height",
+              "width",
+              "channel"
+            ],
+            "note": "每个像素按红、绿、蓝顺序保存三个整数。"
+          },
+          "L3_view": {
+            "kind": "image_raw",
+            "trace_key": "raw",
+            "probe_id": null,
+            "caption": "移动指针，查看像素坐标与原始数值"
+          },
+          "L4_api": [
+            {
+              "sig": "sorted(iterable)",
+              "params": [
+                [
+                  "iterable",
+                  "按路径排序，固定扫描顺序"
+                ]
+              ],
+              "line": "for file_path in sorted(cls_dir.iterdir()):",
+              "ref": "sol.v1.dataset_scan"
+            }
+          ],
+          "L5_code": {
+            "ref": "v1.dataset_scan",
+            "solution_ref": "sol.v1.dataset_scan",
+            "file": "src/data/dataset.py",
+            "symbol": "MuseDashWindowDataset._scan_samples",
+            "todo_hint": "核对训练目录与类别子目录。"
+          },
+          "L6_tips": {
+            "pitfall": "彩色图像的通道顺序决定颜色，读取时先核对 RGB。",
+            "cpp": "像逐行读取 unsigned char 数组，每个元素占一个字节。"
+          }
+        },
+        "dataset": {
+          "node_id": "v1.dataset",
+          "title": "按下标取样",
+          "progress_ids": [
+            "musedash_dataset"
+          ],
+          "reuse_note": null,
+          "L1_what": "用一个下标找出一张图和它的正确类别。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "index",
+                "dtype": "int64",
+                "dims": []
+              }
+            ],
+            "outputs": [
+              {
+                "name": "raw",
+                "dtype": "uint8",
+                "dims": [
+                  [
+                    96,
+                    "height"
+                  ],
+                  [
+                    96,
+                    "width"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ]
+                ]
+              },
+              {
+                "name": "label",
+                "dtype": "int64",
+                "dims": []
+              }
+            ],
+            "changed_roles": [
+              "height",
+              "width",
+              "channel"
+            ],
+            "note": "这里展示变换前的图，取样返回时已应用预处理。"
+          },
+          "L3_view": {
+            "kind": "dataset_sample",
+            "trace_key": "dataset",
+            "probe_id": null,
+            "caption": "对照类别表，看看标签编号代表什么"
+          },
+          "L4_api": [
+            {
+              "sig": "Image.open(fp)",
+              "params": [
+                [
+                  "fp",
+                  "从索引表取出对应图片路径"
+                ]
+              ],
+              "line": "with Image.open(img_path) as raw:",
+              "ref": "sol.v1.dataset_cls"
+            }
+          ],
+          "L5_code": {
+            "ref": "v1.dataset_cls",
+            "solution_ref": "sol.v1.dataset_cls",
+            "file": "src/data/dataset.py",
+            "symbol": "MuseDashWindowDataset",
+            "todo_hint": "检查取样下标和标签是否一一对应。"
+          },
+          "L6_tips": {
+            "pitfall": "标签是类别编号。样本下标只标记它在数据集中的位置。",
+            "cpp": "像 vector 的 operator[]，返回图像和整数构成的 pair。"
+          }
+        },
+        "transform": {
+          "node_id": "v1.transform",
+          "title": "像素变换",
+          "progress_ids": [
+            "v1_transforms"
+          ],
+          "reuse_note": null,
+          "L1_what": "对训练图做随机增强，再按颜色通道分别标准化。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "raw",
+                "dtype": "uint8",
+                "dims": [
+                  [
+                    96,
+                    "height"
+                  ],
+                  [
+                    96,
+                    "width"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "image",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    64,
+                    "height"
+                  ],
+                  [
+                    64,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "channel",
+              "height",
+              "width"
+            ],
+            "note": "先缩放到 64×64，再把通道移到最前。"
+          },
+          "L3_view": {
+            "kind": "transform_compare",
+            "trace_key": "transform",
+            "probe_id": null,
+            "caption": "比较原始图与变换预览，观察像素分布"
+          },
+          "L4_api": [
+            {
+              "sig": "Normalize(mean, std)",
+              "params": [
+                [
+                  "mean",
+                  "按 RGB 顺序分别减去通道均值"
+                ]
+              ],
+              "line": "ops.append(transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD))",
+              "ref": "sol.v1.transforms"
+            }
+          ],
+          "L5_code": {
+            "ref": "v1.transforms",
+            "solution_ref": "sol.v1.transforms",
+            "file": "src/data/transforms.py",
+            "symbol": "build_train_transform",
+            "todo_hint": "对照训练和验证使用的变换。"
+          },
+          "L6_tips": {
+            "pitfall": "验证时去掉随机增强，保留训练时的标准化参数。",
+            "cpp": "相当于逐通道计算 (float(pixel)/255 - mean) / std。"
+          }
+        },
+        "batch": {
+          "node_id": "v1.batch",
+          "title": "组装一个批次",
+          "progress_ids": [],
+          "reuse_note": null,
+          "L1_what": "把 64 张图摞成一批，同时收集各自的标签。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "image",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    64,
+                    "height"
+                  ],
+                  [
+                    64,
+                    "width"
+                  ]
+                ]
+              },
+              {
+                "name": "label",
+                "dtype": "int64",
+                "dims": []
+              }
+            ],
+            "outputs": [
+              {
+                "name": "images",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    64,
+                    "height"
+                  ],
+                  [
+                    64,
+                    "width"
+                  ]
+                ]
+              },
+              {
+                "name": "labels",
+                "dtype": "int64",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "batch"
+            ],
+            "note": "图像和标签都在最前面多出批次维 B。"
+          },
+          "L3_view": {
+            "kind": "batch_stack",
+            "trace_key": "batch",
+            "probe_id": null,
+            "caption": "高亮图和另外 63 张图共同参与训练"
+          },
+          "L4_api": [
+            {
+              "sig": "DataLoader(dataset, batch_size, shuffle)",
+              "params": [
+                [
+                  "dataset",
+                  "提供图像张量与类别编号"
+                ]
+              ],
+              "line": "train_loader = DataLoader(",
+              "ref": "v1.train_loader"
+            }
+          ],
+          "L5_code": {
+            "ref": "v1.train_loader",
+            "solution_ref": null,
+            "file": "scripts/train.py",
+            "symbol": "run_training",
+            "todo_hint": "训练打乱顺序，验证保持固定顺序。"
+          },
+          "L6_tips": {
+            "pitfall": "最后一批可能不足 64 张。统计准确率要按实际样本数计算。",
+            "cpp": "像把一组大小相同的数组按顺序写入连续缓冲区。"
+          }
+        },
+        "forward": {
+          "node_id": "v1.forward",
+          "title": "SimpleMuseDashCNN 前向传播",
+          "progress_ids": [
+            "simple_musedash_cnn"
+          ],
+          "reuse_note": null,
+          "L1_what": "卷积提取局部特征，池化逐级缩小特征图。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "images",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    64,
+                    "height"
+                  ],
+                  [
+                    64,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "pooled",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    256,
+                    "channel"
+                  ],
+                  [
+                    1,
+                    "height"
+                  ],
+                  [
+                    1,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "channel",
+              "height",
+              "width"
+            ],
+            "note": "空间边长逐次减半，最后每张图留下 256 个通道均值。"
+          },
+          "L3_view": {
+            "kind": "fmap_strip",
+            "trace_key": "forward",
+            "probe_id": null,
+            "caption": "每级前四个通道与全局平均池化结果"
+          },
+          "L4_api": [
+            {
+              "sig": "nn.AdaptiveAvgPool2d(output_size)",
+              "params": [
+                [
+                  "output_size",
+                  "把空间尺寸固定到 1×1"
+                ]
+              ],
+              "line": "self.pool = nn.AdaptiveAvgPool2d((1, 1))",
+              "ref": "sol.v1.cnn"
+            }
+          ],
+          "L5_code": {
+            "ref": "v1.cnn",
+            "solution_ref": "sol.v1.cnn",
+            "file": "src/models/simple_cnn.py",
+            "symbol": "SimpleMuseDashCNN",
+            "todo_hint": "核对输入尺寸、层的先后顺序与返回值。"
+          },
+          "L6_tips": {
+            "pitfall": "各通道预览分别缩放亮度，不能直接用亮度比较激活大小。",
+            "cpp": "像用小矩阵滑过图像，每到一处就计算一次点积。"
+          }
+        },
+        "logits": {
+          "node_id": "v1.logits",
+          "title": "分类头的原始得分",
+          "progress_ids": [
+            "simple_musedash_cnn"
+          ],
+          "reuse_note": null,
+          "L1_what": "分类头把图像特征转换成 4 个类别得分。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "pooled",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    256,
+                    "channel"
+                  ],
+                  [
+                    1,
+                    "height"
+                  ],
+                  [
+                    1,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "logits",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    4,
+                    "class"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "channel",
+              "height",
+              "width",
+              "class"
+            ],
+            "note": "每张图从 256 个特征得到 4 个分数，批次大小不变。"
+          },
+          "L3_view": {
+            "kind": "logits_bars",
+            "trace_key": "logits",
+            "probe_id": null,
+            "caption": "最高分对应预测类别，切换概率看相对差距"
+          },
+          "L4_api": [
+            {
+              "sig": "nn.Linear(in_features, out_features)",
+              "params": [
+                [
+                  "out_features",
+                  "依次对应四种轨道状态"
+                ]
+              ],
+              "line": "nn.Linear(c4, num_classes),",
+              "ref": "sol.v1.cnn"
+            }
+          ],
+          "L5_code": {
+            "ref": "v1.cnn",
+            "solution_ref": "sol.v1.cnn",
+            "file": "src/models/simple_cnn.py",
+            "symbol": "SimpleMuseDashCNN",
+            "todo_hint": "核对最后一个线性层的输出维度。"
+          },
+          "L6_tips": {
+            "pitfall": "原始得分可以为负，交给交叉熵前无需自己做 Softmax。",
+            "cpp": "像为每个类别各做一次内积并加上偏置。"
+          }
+        },
+        "loss": {
+          "node_id": "v1.loss",
+          "title": "加权交叉熵",
+          "progress_ids": [
+            "class_weights"
+          ],
+          "reuse_note": null,
+          "L1_what": "让少见类别在整批损失中占更大权重。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "logits",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    4,
+                    "class"
+                  ]
+                ]
+              },
+              {
+                "name": "labels",
+                "dtype": "int64",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "loss",
+                "dtype": "float32",
+                "dims": []
+              }
+            ],
+            "changed_roles": [
+              "batch",
+              "class",
+              "scalar"
+            ],
+            "note": "每张图得到一个损失，再归约成一个标量。"
+          },
+          "L3_view": {
+            "kind": "loss_scalar",
+            "trace_key": "loss",
+            "probe_id": null,
+            "caption": "对照均匀猜测基线，区分单图与整批损失"
+          },
+          "L4_api": [
+            {
+              "sig": "torch.pow(input, exponent)",
+              "params": [
+                [
+                  "exponent",
+                  "默认取平方根，缓和类别差异"
+                ]
+              ],
+              "line": "weights[positive] = torch.pow(total / counts[positive], float(power))",
+              "ref": "sol.v1.class_weights"
+            }
+          ],
+          "L5_code": {
+            "ref": "v1.class_weights",
+            "solution_ref": "sol.v1.class_weights",
+            "file": "src/data/dataset.py",
+            "symbol": "compute_class_weights",
+            "todo_hint": "检查类别计数和权重顺序。"
+          },
+          "L6_tips": {
+            "pitfall": "加权平均的分母是本批标签对应的权重之和。",
+            "cpp": "像先逐行取正确类的负对数概率，再用累加器求平均。"
+          }
+        },
+        "backward": {
+          "node_id": "v1.backward",
+          "title": "反向传播",
+          "progress_ids": [
+            "trainer_amp_loop"
+          ],
+          "reuse_note": null,
+          "L1_what": "清空旧梯度，再沿计算图求损失对各参数的导数。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "loss",
+                "dtype": "float32",
+                "dims": []
+              }
+            ],
+            "outputs": [
+              {
+                "name": "weight.grad",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    32,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "height"
+                  ],
+                  [
+                    3,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [
+              "channel",
+              "height",
+              "width"
+            ],
+            "note": "每个参数都有一份与它同形状的梯度，这里看首层。"
+          },
+          "L3_view": {
+            "kind": "grad_panel",
+            "trace_key": "backward",
+            "probe_id": null,
+            "caption": "各层梯度大小与整批损失对首层权重的导数"
+          },
+          "L4_api": [
+            {
+              "sig": "clip_grad_norm_(parameters, max_norm)",
+              "params": [
+                [
+                  "max_norm",
+                  "超过 1 时按比例缩小梯度"
+                ]
+              ],
+              "line": "nn.utils.clip_grad_norm_(model.parameters(), grad_clip_norm)",
+              "ref": "sol.v1.train_fn"
+            }
+          ],
+          "L5_code": {
+            "ref": "v1.train_fn",
+            "solution_ref": "sol.v1.train_fn",
+            "file": "src/engine/trainer.py",
+            "symbol": "train_one_epoch",
+            "todo_hint": "核对清梯度、反传和更新的先后顺序。"
+          },
+          "L6_tips": {
+            "pitfall": "热力图反映整批样本的影响，不能当成单张图的重要性图。",
+            "cpp": "像给每个参数配一个累加器，下一批开始前要清空。"
+          }
+        },
+        "step": {
+          "node_id": "v1.step",
+          "title": "AdamW 更新",
+          "progress_ids": [
+            "trainer_amp_loop"
+          ],
+          "reuse_note": null,
+          "L1_what": "AdamW 根据梯度和历史统计量调整模型参数。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "weight",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    32,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "height"
+                  ],
+                  [
+                    3,
+                    "width"
+                  ]
+                ]
+              },
+              {
+                "name": "weight.grad",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    32,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "height"
+                  ],
+                  [
+                    3,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "updated",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    32,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    3,
+                    "height"
+                  ],
+                  [
+                    3,
+                    "width"
+                  ]
+                ]
+              }
+            ],
+            "changed_roles": [],
+            "note": "更新只改变数值，参数矩阵的尺寸不变。"
+          },
+          "L3_view": {
+            "kind": "param_delta",
+            "trace_key": "step",
+            "probe_id": null,
+            "caption": "固定同一批图和随机掩码，比较更新前后的损失"
+          },
+          "L4_api": [
+            {
+              "sig": "AdamW.step(closure=None)",
+              "params": [
+                [
+                  "closure",
+                  "CPU 路径直接用裁剪后的梯度"
+                ]
+              ],
+              "line": "optimizer.step()",
+              "ref": "sol.v1.train_fn"
+            }
+          ],
+          "L5_code": {
+            "ref": "v1.train_fn",
+            "solution_ref": "sol.v1.train_fn",
+            "file": "src/engine/trainer.py",
+            "symbol": "train_one_epoch",
+            "todo_hint": "确认反传完成后只更新一次。"
+          },
+          "L6_tips": {
+            "pitfall": "单步损失可能上升，判断训练效果还需要观察多轮验证结果。",
+            "cpp": "像通过引用原地修改数组，优化器还保存每个元素的历史状态。"
+          }
+        },
+        "evaluate": {
+          "node_id": "v1.evaluate",
+          "title": "独立验证批",
+          "progress_ids": [
+            "checkpoint_eval"
+          ],
+          "reuse_note": null,
+          "L1_what": "换一批验证图，检查模型面对新样本时的表现。",
+          "L2_shape": {
+            "inputs": [
+              {
+                "name": "images",
+                "dtype": "float32",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ],
+                  [
+                    3,
+                    "channel"
+                  ],
+                  [
+                    64,
+                    "height"
+                  ],
+                  [
+                    64,
+                    "width"
+                  ]
+                ]
+              },
+              {
+                "name": "labels",
+                "dtype": "int64",
+                "dims": [
+                  [
+                    64,
+                    "batch"
+                  ]
+                ]
+              }
+            ],
+            "outputs": [
+              {
+                "name": "accuracy",
+                "dtype": "float32",
+                "dims": []
+              },
+              {
+                "name": "macro_f1",
+                "dtype": "float32",
+                "dims": []
+              }
+            ],
+            "changed_roles": [
+              "batch",
+              "scalar"
+            ],
+            "note": "按图取最高分的类别，再汇总为整批指标。"
+          },
+          "L3_view": {
+            "kind": "eval_branch",
+            "trace_key": "evaluate",
+            "probe_id": null,
+            "caption": "验证首图预测与整批指标，核对模型有无改变"
+          },
+          "L4_api": [
+            {
+              "sig": "Tensor.max(dim)",
+              "params": [
+                [
+                  "dim",
+                  "按类别取最大概率及预测编号"
+                ]
+              ],
+              "line": "confs, preds = probs.max(dim=1)",
+              "ref": "sol.v1.eval_fn"
+            }
+          ],
+          "L5_code": {
+            "ref": "v1.eval_fn",
+            "solution_ref": "sol.v1.eval_fn",
+            "file": "src/engine/trainer.py",
+            "symbol": "evaluate_one_epoch",
+            "todo_hint": "检查验证模式和禁用梯度是否同时生效。"
+          },
+          "L6_tips": {
+            "pitfall": "eval() 改变随机丢弃等层的行为，禁用求导还需要 inference_mode()。",
+            "cpp": "像用只读参数跑一遍测试集，单独累计正确次数。"
+          }
+        }
+      }
+    }
+  ],
+  "capsules": [
+    {
+      "id": "pre",
+      "side": "left",
+      "label": "前置原理 · Lab 01",
+      "short_label": "Lab 01",
+      "tracks": [
+        {
+          "id": "pre_layout",
+          "title": "张量布局",
+          "loop": null,
+          "nodes": [
+            {
+              "node_id": "pre.raw_nhwc",
+              "title": "原像素",
+              "progress_ids": [
+                "raw_nhwc_tensor"
+              ],
+              "reuse_note": null,
+              "L1_what": "观察两张彩色图如何组成四维数组。",
+              "L2_shape": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "raw_batch",
+                    "dtype": "uint8",
+                    "dims": [
+                      [
+                        2,
+                        "batch"
+                      ],
+                      [
+                        96,
+                        "height"
+                      ],
+                      [
+                        96,
+                        "width"
+                      ],
+                      [
+                        3,
+                        "channel"
+                      ]
+                    ]
+                  }
+                ],
+                "changed_roles": [
+                  "batch",
+                  "height",
+                  "width",
+                  "channel"
+                ],
+                "note": "最末维依次保存红、绿、蓝三个分量。"
+              },
+              "L3_view": {
+                "kind": "probe_view",
+                "trace_key": null,
+                "probe_id": "lab01_preprocess",
+                "caption": "独立样例 · 两张 RGB 图"
+              },
+              "L4_api": [
+                {
+                  "sig": "torch.randint(low, high, size, dtype)",
+                  "params": [
+                    [
+                      "high",
+                      "不包含上界"
+                    ]
+                  ],
+                  "line": "raw_batch = torch.randint(0, 256, size=(2, 96, 96, 3), dtype=torch.uint8)",
+                  "ref": "sol.lab01.preprocess"
+                }
+              ],
+              "L5_code": {
+                "ref": "lab01.preprocess",
+                "solution_ref": "sol.lab01.preprocess",
+                "file": "labs/01_tensor_and_autograd.ipynb",
+                "symbol": "preprocess_batch",
+                "todo_hint": "从最后一维读取同一像素的三个值。"
+              },
+              "L6_tips": {
+                "pitfall": "整数采样上界不包含 256。",
+                "cpp": "相当于 unsigned char pixels[2][96][96][3]。"
+              },
+              "short": "原像素",
+              "icon": "grid"
+            },
+            {
+              "node_id": "pre.preprocess",
+              "title": "转布局",
+              "progress_ids": [
+                "preprocess_batch"
+              ],
+              "reuse_note": null,
+              "L1_what": "把颜色通道移到批次后面，再缩放像素。",
+              "L2_shape": {
+                "inputs": [
+                  {
+                    "name": "raw_batch",
+                    "dtype": "uint8",
+                    "dims": [
+                      [
+                        2,
+                        "batch"
+                      ],
+                      [
+                        96,
+                        "height"
+                      ],
+                      [
+                        96,
+                        "width"
+                      ],
+                      [
+                        3,
+                        "channel"
+                      ]
+                    ]
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "x_ready",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        2,
+                        "batch"
+                      ],
+                      [
+                        3,
+                        "channel"
+                      ],
+                      [
+                        96,
+                        "height"
+                      ],
+                      [
+                        96,
+                        "width"
+                      ]
+                    ]
+                  }
+                ],
+                "changed_roles": [
+                  "channel",
+                  "height",
+                  "width"
+                ],
+                "note": "高和宽的顺序保持不变。"
+              },
+              "L3_view": {
+                "kind": "probe_view",
+                "trace_key": null,
+                "probe_id": "lab01_preprocess",
+                "caption": "独立样例 · 对照通道位置"
+              },
+              "L4_api": [
+                {
+                  "sig": "Tensor.permute(*dims)",
+                  "params": [
+                    [
+                      "dims",
+                      "按新顺序列出原维度编号"
+                    ]
+                  ],
+                  "line": "return (raw_nhwc.permute(0, 3, 1, 2).float() / 255.0).to(target_device)",
+                  "ref": "sol.lab01.preprocess"
+                }
+              ],
+              "L5_code": {
+                "ref": "lab01.preprocess",
+                "solution_ref": "sol.lab01.preprocess",
+                "file": "labs/01_tensor_and_autograd.ipynb",
+                "symbol": "preprocess_batch",
+                "todo_hint": "用非正方形小图验证坐标。"
+              },
+              "L6_tips": {
+                "pitfall": "直接 reshape 会让颜色和像素错位。",
+                "cpp": "像改变多维数组索引的步长，底层数据可以共享。"
+              },
+              "short": "转布局",
+              "icon": "layers"
+            }
+          ]
+        },
+        {
+          "id": "pre_autograd",
+          "title": "Autograd 闭环",
+          "nodes": [
+            {
+              "node_id": "pre.linear_forward",
+              "title": "线性前向",
+              "progress_ids": [
+                "linear_forward"
+              ],
+              "reuse_note": null,
+              "L1_what": "用当前斜率和截距预测每个点的纵坐标。",
+              "L2_shape": {
+                "inputs": [
+                  {
+                    "name": "x_data",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        128,
+                        "batch"
+                      ],
+                      [
+                        1,
+                        "feature"
+                      ]
+                    ]
+                  },
+                  {
+                    "name": "w",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        1,
+                        "feature"
+                      ],
+                      [
+                        1,
+                        "feature"
+                      ]
+                    ]
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "y_pred",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        128,
+                        "batch"
+                      ],
+                      [
+                        1,
+                        "feature"
+                      ]
+                    ]
+                  }
+                ],
+                "changed_roles": [],
+                "note": "128 行输入分别产生一个预测。"
+              },
+              "L3_view": {
+                "kind": "probe_view",
+                "trace_key": null,
+                "probe_id": "lab01_autograd",
+                "caption": "独立样例 · 一次直线拟合"
+              },
+              "L4_api": [
+                {
+                  "sig": "x_data @ w + b",
+                  "params": [
+                    [
+                      "w",
+                      "待学习的斜率矩阵"
+                    ]
+                  ],
+                  "line": "y_pred = x_data @ w + b",
+                  "ref": "sol.lab01.manual_sgd"
+                }
+              ],
+              "L5_code": {
+                "ref": "lab01.manual_sgd",
+                "solution_ref": "sol.lab01.manual_sgd",
+                "file": "labs/01_tensor_and_autograd.ipynb",
+                "symbol": "x_data",
+                "todo_hint": "先算矩阵乘法，再加偏置。"
+              },
+              "L6_tips": {
+                "pitfall": "偏置会自动广播到每一行。",
+                "cpp": "像循环计算 y[i] = w*x[i]+b。"
+              },
+              "short": "线性前向",
+              "icon": "cpu"
+            },
+            {
+              "node_id": "pre.mse_loss",
+              "title": "均方误差",
+              "progress_ids": [
+                "mse_loss"
+              ],
+              "reuse_note": null,
+              "L1_what": "将每个预测误差平方后求平均。",
+              "L2_shape": {
+                "inputs": [
+                  {
+                    "name": "y_pred",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        128,
+                        "batch"
+                      ],
+                      [
+                        1,
+                        "feature"
+                      ]
+                    ]
+                  },
+                  {
+                    "name": "y_true",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        128,
+                        "batch"
+                      ],
+                      [
+                        1,
+                        "feature"
+                      ]
+                    ]
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "loss",
+                    "dtype": "float32",
+                    "dims": []
+                  }
+                ],
+                "changed_roles": [
+                  "batch",
+                  "feature",
+                  "scalar"
+                ],
+                "note": "128 个误差合并成一个数。"
+              },
+              "L3_view": {
+                "kind": "probe_view",
+                "trace_key": null,
+                "probe_id": "lab01_autograd",
+                "caption": "独立样例 · 拟合误差"
+              },
+              "L4_api": [
+                {
+                  "sig": "Tensor.mean(dim=None)",
+                  "params": [
+                    [
+                      "dim",
+                      "省略时对全部元素取平均"
+                    ]
+                  ],
+                  "line": "loss = ((y_pred - y_true) ** 2).mean()",
+                  "ref": "sol.lab01.manual_sgd"
+                }
+              ],
+              "L5_code": {
+                "ref": "lab01.manual_sgd",
+                "solution_ref": "sol.lab01.manual_sgd",
+                "file": "labs/01_tensor_and_autograd.ipynb",
+                "symbol": "x_data",
+                "todo_hint": "检查预测和目标的形状完全相同。"
+              },
+              "L6_tips": {
+                "pitfall": "列向量减一维数组可能广播成方阵。",
+                "cpp": "像累加误差平方后除以样本数。"
+              },
+              "short": "均方误差",
+              "icon": "target"
+            },
+            {
+              "node_id": "pre.autograd_backward",
+              "title": "反向求导",
+              "progress_ids": [
+                "autograd_backward"
+              ],
+              "reuse_note": null,
+              "L1_what": "自动计算斜率和截距分别怎样影响误差。",
+              "L2_shape": {
+                "inputs": [
+                  {
+                    "name": "loss",
+                    "dtype": "float32",
+                    "dims": []
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "w.grad",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        1,
+                        "feature"
+                      ],
+                      [
+                        1,
+                        "feature"
+                      ]
+                    ]
+                  },
+                  {
+                    "name": "b.grad",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        1,
+                        "feature"
+                      ]
+                    ]
+                  }
+                ],
+                "changed_roles": [
+                  "feature"
+                ],
+                "note": "每个待学习参数都有同形状的导数。"
+              },
+              "L3_view": {
+                "kind": "probe_view",
+                "trace_key": null,
+                "probe_id": "lab01_autograd",
+                "caption": "独立样例 · 参数更新前的梯度"
+              },
+              "L4_api": [
+                {
+                  "sig": "Tensor.backward(gradient=None)",
+                  "params": [
+                    [
+                      "gradient",
+                      "标量默认传入单位梯度"
+                    ]
+                  ],
+                  "line": "loss.backward()",
+                  "ref": "sol.lab01.manual_sgd"
+                }
+              ],
+              "L5_code": {
+                "ref": "lab01.manual_sgd",
+                "solution_ref": "sol.lab01.manual_sgd",
+                "file": "labs/01_tensor_and_autograd.ipynb",
+                "symbol": "x_data",
+                "todo_hint": "在反传后检查 w.grad 和 b.grad。"
+              },
+              "L6_tips": {
+                "pitfall": "重复求导会累加到原有梯度。",
+                "cpp": "像按相反顺序遍历表达式树，逐层应用链式法则。"
+              },
+              "short": "反向求导",
+              "icon": "rotate-ccw"
+            },
+            {
+              "node_id": "pre.sgd_step",
+              "title": "参数更新",
+              "progress_ids": [
+                "sgd_step"
+              ],
+              "reuse_note": null,
+              "L1_what": "沿梯度反方向移动一小步，重新拟合直线。",
+              "L2_shape": {
+                "inputs": [
+                  {
+                    "name": "w",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        1,
+                        "feature"
+                      ],
+                      [
+                        1,
+                        "feature"
+                      ]
+                    ]
+                  },
+                  {
+                    "name": "w.grad",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        1,
+                        "feature"
+                      ],
+                      [
+                        1,
+                        "feature"
+                      ]
+                    ]
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "updated",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        1,
+                        "feature"
+                      ],
+                      [
+                        1,
+                        "feature"
+                      ]
+                    ]
+                  }
+                ],
+                "changed_roles": [],
+                "note": "更新后斜率仍只有一个元素。"
+              },
+              "L3_view": {
+                "kind": "probe_view",
+                "trace_key": null,
+                "probe_id": "lab01_autograd",
+                "caption": "独立样例 · 对照更新前后的参数"
+              },
+              "L4_api": [
+                {
+                  "sig": "torch.optim.SGD(params, lr)",
+                  "params": [
+                    [
+                      "lr",
+                      "每步沿负梯度移动的比例"
+                    ]
+                  ],
+                  "line": "optimizer = torch.optim.SGD(model.parameters(), lr=0.05)",
+                  "ref": "sol.lab01.optim_sgd"
+                }
+              ],
+              "L5_code": {
+                "ref": "lab01.optim_sgd",
+                "solution_ref": "sol.lab01.optim_sgd",
+                "file": "labs/01_tensor_and_autograd.ipynb",
+                "symbol": "optimizer",
+                "todo_hint": "对照手写减法和优化器更新。"
+              },
+              "L6_tips": {
+                "pitfall": "步长过大会越过最低点。",
+                "cpp": "像原地执行 w -= lr * grad。"
+              },
+              "short": "参数更新",
+              "icon": "arrow-up-circle"
+            }
+          ],
+          "loop": {
+            "from": "pre.sgd_step",
+            "to": "pre.linear_forward",
+            "label": "× 200 步梯度下降"
+          }
+        }
+      ]
+    },
+    {
+      "id": "live",
+      "side": "right",
+      "label": "训练之后 · 实机推理",
+      "short_label": "实机推理",
+      "tracks": [
+        {
+          "id": "live_loop",
+          "title": "逐帧推理与控制",
+          "nodes": [
+            {
+              "node_id": "live.capture",
+              "title": "截屏",
+              "progress_ids": [
+                "window_capture"
+              ],
+              "reuse_note": null,
+              "L1_what": "从一帧模拟画面认识截屏返回的数据。",
+              "L2_shape": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "frame_bgr",
+                    "dtype": "uint8",
+                    "dims": [
+                      [
+                        720,
+                        "height"
+                      ],
+                      [
+                        1280,
+                        "width"
+                      ],
+                      [
+                        3,
+                        "channel"
+                      ]
+                    ]
+                  }
+                ],
+                "changed_roles": [
+                  "height",
+                  "width",
+                  "channel"
+                ],
+                "note": "示例帧的颜色顺序是蓝、绿、红。"
+              },
+              "L3_view": {
+                "kind": "probe_view",
+                "trace_key": null,
+                "probe_id": "v1_live_perception",
+                "caption": "独立样例 · 合成画面，不读取屏幕"
+              },
+              "L4_api": [
+                {
+                  "sig": "mss.grab(monitor)",
+                  "params": [
+                    [
+                      "monitor",
+                      "指定窗口的像素区域"
+                    ]
+                  ],
+                  "line": "raw = self._sct.grab(self._region.to_mss_monitor())",
+                  "ref": "live.capture"
+                }
+              ],
+              "L5_code": {
+                "ref": "live.capture",
+                "solution_ref": null,
+                "file": "src/io/screen_capture.py",
+                "symbol": "WindowScreenCapture.grab",
+                "todo_hint": "查看返回的图像和时间戳。"
+              },
+              "L6_tips": {
+                "pitfall": "实际窗口大小可能与示例不同。",
+                "cpp": "像拿到一块按行排列的像素缓冲区。"
+              },
+              "short": "截屏",
+              "icon": "image-file"
+            },
+            {
+              "node_id": "live.roi",
+              "title": "ROI",
+              "progress_ids": [
+                "roi_crop"
+              ],
+              "reuse_note": null,
+              "L1_what": "裁出上下两轨判定窗，转成模型输入。",
+              "L2_shape": {
+                "inputs": [
+                  {
+                    "name": "frame_bgr",
+                    "dtype": "uint8",
+                    "dims": [
+                      [
+                        720,
+                        "height"
+                      ],
+                      [
+                        1280,
+                        "width"
+                      ],
+                      [
+                        3,
+                        "channel"
+                      ]
+                    ]
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "roi_batch",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        2,
+                        "batch"
+                      ],
+                      [
+                        3,
+                        "channel"
+                      ],
+                      [
+                        64,
+                        "height"
+                      ],
+                      [
+                        64,
+                        "width"
+                      ]
+                    ]
+                  }
+                ],
+                "changed_roles": [
+                  "batch",
+                  "channel",
+                  "height",
+                  "width"
+                ],
+                "note": "两张切片各自缩放后组成大小为 2 的批。"
+              },
+              "L3_view": {
+                "kind": "probe_view",
+                "trace_key": null,
+                "probe_id": "v1_live_perception",
+                "caption": "独立样例 · 两轨切片"
+              },
+              "L4_api": [
+                {
+                  "sig": "roi.crop(frame_bgr)",
+                  "params": [
+                    [
+                      "frame_bgr",
+                      "保留原始分辨率的输入帧"
+                    ]
+                  ],
+                  "line": "crop_bgr = roi.crop(frame_bgr)",
+                  "ref": "live.roi"
+                }
+              ],
+              "L5_code": {
+                "ref": "live.roi",
+                "solution_ref": null,
+                "file": "src/engine/evaluator.py",
+                "symbol": "WindowClassifierPerception._crop_to_tensor",
+                "todo_hint": "核对裁剪和颜色通道翻转的顺序。"
+              },
+              "L6_tips": {
+                "pitfall": "先按原帧坐标裁剪，再缩放切片。",
+                "cpp": "像给图像矩阵指定两个矩形子区域。"
+              },
+              "short": "ROI",
+              "icon": "grid"
+            },
+            {
+              "node_id": "live.predict",
+              "title": "推理",
+              "progress_ids": [
+                "window_perception"
+              ],
+              "reuse_note": null,
+              "L1_what": "一次前向计算两条轨道各自的类别概率。",
+              "L2_shape": {
+                "inputs": [
+                  {
+                    "name": "roi_batch",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        2,
+                        "batch"
+                      ],
+                      [
+                        3,
+                        "channel"
+                      ],
+                      [
+                        64,
+                        "height"
+                      ],
+                      [
+                        64,
+                        "width"
+                      ]
+                    ]
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "probabilities",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        2,
+                        "batch"
+                      ],
+                      [
+                        4,
+                        "class"
+                      ]
+                    ]
+                  }
+                ],
+                "changed_roles": [
+                  "channel",
+                  "height",
+                  "width",
+                  "class"
+                ],
+                "note": "每条轨道有四个候选类别。"
+              },
+              "L3_view": {
+                "kind": "probe_view",
+                "trace_key": null,
+                "probe_id": "v1_live_perception",
+                "caption": "独立样例 · 每行概率之和为 1"
+              },
+              "L4_api": [
+                {
+                  "sig": "torch.softmax(input, dim)",
+                  "params": [
+                    [
+                      "dim",
+                      "最后一维对应类别"
+                    ]
+                  ],
+                  "line": "probs = torch.softmax(logits, dim=-1).detach().cpu().numpy()",
+                  "ref": "live.predict"
+                }
+              ],
+              "L5_code": {
+                "ref": "live.predict",
+                "solution_ref": null,
+                "file": "src/engine/evaluator.py",
+                "symbol": "WindowClassifierPerception.predict",
+                "todo_hint": "检查上下轨的批内顺序。"
+              },
+              "L6_tips": {
+                "pitfall": "沿最后一维归一化，避免混合不同轨道。",
+                "cpp": "像并排处理两条记录，每条返回四个浮点数。"
+              },
+              "short": "推理",
+              "icon": "cpu"
+            },
+            {
+              "node_id": "live.control",
+              "title": "控制",
+              "progress_ids": [
+                "v1_rule_controller",
+                "input_driver"
+              ],
+              "reuse_note": null,
+              "L1_what": "控制器结合预测与历史状态决定动作。",
+              "L2_shape": {
+                "inputs": [
+                  {
+                    "name": "probabilities",
+                    "dtype": "float32",
+                    "dims": [
+                      [
+                        2,
+                        "batch"
+                      ],
+                      [
+                        4,
+                        "class"
+                      ]
+                    ]
+                  }
+                ],
+                "outputs": [],
+                "changed_roles": [],
+                "note": "两条轨道的预测变为数量可变的动作列表。"
+              },
+              "L3_view": {
+                "kind": "probe_view",
+                "trace_key": null,
+                "probe_id": "v1_live_controller",
+                "caption": "独立样例 · 只演示决策，不发键"
+              },
+              "L4_api": [
+                {
+                  "sig": "controller.decide(perc, ts_ms)",
+                  "params": [
+                    [
+                      "ts_ms",
+                      "帧时间戳，单位毫秒"
+                    ]
+                  ],
+                  "line": "actions = controller.decide(perc, ts_ms)",
+                  "ref": "live.control"
+                }
+              ],
+              "L5_code": {
+                "ref": "live.control",
+                "solution_ref": null,
+                "file": "scripts/run_ai.py",
+                "symbol": "run_ai_loop",
+                "todo_hint": "沿时间戳查看连续帧如何影响决策。"
+              },
+              "L6_tips": {
+                "pitfall": "单帧最高概率不足以决定是否重复触发。",
+                "cpp": "像保存上一帧状态的有限状态机。"
+              },
+              "short": "控制",
+              "icon": "check-circle"
+            }
+          ],
+          "loop": {
+            "from": "live.control",
+            "to": "live.capture",
+            "label": "× 60 FPS 逐帧循环"
+          }
+        }
+      ]
+    }
+  ]
+}

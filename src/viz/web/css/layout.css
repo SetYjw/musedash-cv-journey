@@ -1,0 +1,171 @@
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 var(--fs-body)/1.65 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+button, select {
+  font: inherit;
+  color: inherit;
+}
+
+code, pre, .code {
+  font-family: var(--font-code);
+  font-size: 0.95em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* 维度色类 */
+.d-b { color: var(--dim-b); }
+.d-c { color: var(--dim-c); }
+.d-h { color: var(--dim-h); }
+.d-w { color: var(--dim-w); }
+.d-k { color: var(--dim-k); }
+.d-n { color: var(--ink-2); }
+
+/* 顶栏 52px */
+.topbar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.topbar-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  padding: var(--s2) var(--s5);
+}
+
+/* 主轴吸顶 */
+.axis {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(6px);
+  border-bottom: 1px solid var(--line);
+}
+
+.axis-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--s2) var(--s5) 0;
+}
+
+/* 详情区 */
+.detail {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--s5) var(--s5) var(--s7);
+}
+
+.detail-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+  flex-wrap: wrap;
+}
+
+.detail-head h1 {
+  font-size: var(--fs-title);
+  line-height: 1.35;
+  margin: 0;
+  font-weight: 600;
+}
+
+.layer {
+  padding-top: var(--s5);
+}
+
+.layer h2 {
+  font-size: var(--fs-layer);
+  line-height: 1.5;
+  margin: 0 0 var(--s2);
+  font-weight: 600;
+}
+
+.layer p {
+  margin: 0;
+  max-width: 46em;
+  color: var(--ink);
+}
+
+/* ③ 层两栏：图 ≥50% 宽度（3fr : 2fr） */
+.figure {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--s5);
+  align-items: start;
+}
+
+.figure-main {
+  min-width: 0;
+}
+
+.figure-main canvas,
+.figure-main svg {
+  display: block;
+  width: 100%;
+  max-width: 440px;
+  height: auto;
+}
+
+.figure-main .probe-img {
+  display: block;
+  max-width: 440px;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.folds {
+  margin-top: var(--s6);
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 720px) {
+  .topbar-inner {
+    gap: var(--s3);
+    padding: var(--s2) var(--s4);
+    flex-wrap: wrap;
+  }
+
+  .brand span {
+    display: none;
+  }
+
+  .axis-inner,
+  .detail {
+    padding-left: var(--s4);
+    padding-right: var(--s4);
+  }
+
+  .figure {
+    grid-template-columns: 1fr;
+  }
+
+  .trace {
+    margin-left: 0;
+    width: 100%;
+  }
+}

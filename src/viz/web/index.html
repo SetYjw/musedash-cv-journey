@@ -3,123 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Muse Dash CV Journey · 教学管线与维度图鉴 V2</title>
+  <title>Muse Dash 教学台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='7' width='18' height='3.5' rx='1.75' fill='%231d2126'/%3E%3Crect x='9' y='13.5' width='12' height='3.5' rx='1.75' fill='%231d2126'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
-  <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="topbar">
+  <header class="topbar" id="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <span class="lane-bar upper"></span>
-          <span class="lane-bar lower"></span>
-        </div>
-        <span class="brand-title">Muse Dash CV 教学台</span>
+        <div class="brand-mark" aria-hidden="true"><i></i><i></i></div>
+        <span>Muse Dash 教学台</span>
       </div>
-
-      <nav id="stage-nav" class="stage-nav" aria-label="学习阶段"></nav>
-
-      <div class="topbar-actions">
-        <div class="search" id="search">
-          <label class="sr-only" for="search-input">跨阶段搜索管线步骤或数据结构</label>
-          <span class="search-icon" aria-hidden="true">⌕</span>
-          <input
-            id="search-input"
-            type="search"
-            role="combobox"
-            placeholder="搜步骤、数据结构或维度…"
-            autocomplete="off"
-            aria-expanded="false"
-            aria-controls="search-results"
-            aria-autocomplete="list"
-          >
-          <kbd class="search-kbd" aria-hidden="true">/</kbd>
-          <div class="search-popup" id="search-popup" hidden>
-            <ul id="search-results" role="listbox" aria-label="搜索结果"></ul>
-            <p class="search-empty" id="search-empty" role="status" hidden>
-              未找到匹配项，试试搜索 DataLoader、images、logits、Conv2d 或 权重。
-            </p>
-          </div>
-        </div>
-
-        <button id="refresh-btn" class="btn-sync" type="button" title="重新扫描本地代码进度">
-          <span class="sync-glyph" aria-hidden="true">↻</span>
-          <span class="sync-label">同步进度</span>
-        </button>
-      </div>
+      <nav class="stages" id="stage-nav" aria-label="学习阶段"></nav>
+      <div class="top-progress" id="top-progress"></div>
+      <button class="sync" id="sync-btn" type="button">同步进度</button>
     </div>
   </header>
 
-  <div class="status-bar" id="status-bar">
-    <div class="status-bar-inner">
-      <div class="overall-meter">
-        <span class="meter-track" aria-hidden="true">
-          <span id="overall-fill" class="meter-fill" style="width: 0%"></span>
-        </span>
-        <span id="status-text" class="status-text" role="status">正在扫描仓库学习进度…</span>
-      </div>
-      <span id="stage-files-hint" class="stage-files-hint"></span>
-    </div>
-  </div>
+  <section class="axis" id="axis-bar" aria-label="训练主轴">
+    <div class="axis-inner" id="axis-inner"></div>
+  </section>
 
-  <main class="shell" id="shell" hidden>
-    <header class="stage-header">
-      <div class="stage-header-copy">
-        <div class="stage-title-row">
-          <h1 id="stage-title"></h1>
-          <span id="stage-progress-pill" class="pill"></span>
-        </div>
-        <p id="stage-subtitle" class="stage-subtitle"></p>
-      </div>
+  <main class="detail" id="detail-pane" aria-live="polite"></main>
 
-      <div class="view-tabs" role="tablist" aria-label="本阶段学习视角">
-        <button
-          id="tab-overview"
-          class="view-tab"
-          type="button"
-          role="tab"
-          data-view="overview"
-          tabindex="0"
-          aria-selected="true"
-          aria-controls="panel-overview"
-        >
-          <span class="tab-num">1</span>
-          <span>阶段导览</span>
-        </button>
-        <button
-          id="tab-pipeline"
-          class="view-tab"
-          type="button"
-          role="tab"
-          data-view="pipeline"
-          tabindex="-1"
-          aria-selected="false"
-          aria-controls="panel-pipeline"
-        >
-          <span class="tab-num">2</span>
-          <span>训练 / 数据管线</span>
-        </button>
-        <button
-          id="tab-structures"
-          class="view-tab"
-          type="button"
-          role="tab"
-          data-view="structures"
-          tabindex="-1"
-          aria-selected="false"
-          aria-controls="panel-structures"
-        >
-          <span class="tab-num">3</span>
-          <span>重点数据结构图鉴</span>
-          <span id="tab-structures-count" class="tab-count">0</span>
-        </button>
-      </div>
-    </header>
-
-    <section id="panel-overview" class="view-panel" role="tabpanel" aria-labelledby="tab-overview"></section>
-    <section id="panel-pipeline" class="view-panel" role="tabpanel" aria-labelledby="tab-pipeline" hidden></section>
-    <section id="panel-structures" class="view-panel" role="tabpanel" aria-labelledby="tab-structures" hidden></section>
-  </main>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>
