@@ -16,6 +16,11 @@
   --dim-h: #2c68d6;
   --dim-w: #cf6a12;
   --dim-k: #c23a76;
+  --hl-fn: #0b5f86;
+  --hl-cls: #8e3a12;
+  --hl-var: #17803a;
+  --hl-num: #8a5d00;
+  --hl-str: #6f6a1e;
 
   /* 离线系统字体栈 */
   --ui: "HarmonyOS Sans SC", "Microsoft YaHei UI", "PingFang SC", "Segoe UI Variable Text", system-ui, sans-serif;
@@ -50,6 +55,11 @@
     --dim-h: #6c9ef6;
     --dim-w: #f0a052;
     --dim-k: #ee77aa;
+    --hl-fn: #6cc2e6;
+    --hl-cls: #eba27a;
+    --hl-var: #67d98a;
+    --hl-num: #e2c06a;
+    --hl-str: #c9c482;
 
     color-scheme: dark;
   }
@@ -71,6 +81,11 @@
   --dim-h: #6c9ef6;
   --dim-w: #f0a052;
   --dim-k: #ee77aa;
+  --hl-fn: #6cc2e6;
+  --hl-cls: #eba27a;
+  --hl-var: #67d98a;
+  --hl-num: #e2c06a;
+  --hl-str: #c9c482;
 
   color-scheme: dark;
 }

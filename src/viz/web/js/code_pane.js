@@ -91,7 +91,18 @@ function appendPlainTokens(parent, text, state) {
       continue;
     }
 
-    // Other punctuation / whitespace / digits / non-ASCII
+    // Number literal (64, 1e-3, 0.5)
+    if (/[0-9]/.test(ch)) {
+      const m = /^[0-9][0-9_]*(\.[0-9_]*)?([eE][-+]?[0-9]+)?/.exec(text.slice(i));
+      const span = document.createElement("span");
+      span.className = "nu";
+      span.textContent = m[0];
+      parent.appendChild(span);
+      i += m[0].length;
+      continue;
+    }
+
+    // Other punctuation / whitespace / non-ASCII
     const start = i;
     i += 1;
     while (
@@ -99,7 +110,7 @@ function appendPlainTokens(parent, text, state) {
       text[i] !== "#" &&
       text[i] !== '"' &&
       text[i] !== "'" &&
-      !/[A-Za-z_]/.test(text[i])
+      !/[A-Za-z_0-9]/.test(text[i])
     ) {
       i += 1;
     }
@@ -107,7 +118,7 @@ function appendPlainTokens(parent, text, state) {
   }
 }
 
-function renderCodeLineContent(srcSpan, lineText, spans, selectedSymbol, actions, lineNo) {
+function renderCodeLineContent(srcSpan, lineText, spans, selectedSymbol, actions, lineNo, kindOf) {
   if (!spans || spans.length === 0) {
     appendPlainTokens(srcSpan, lineText, { inComment: false });
     return;
@@ -141,7 +152,8 @@ function renderCodeLineContent(srcSpan, lineText, spans, selectedSymbol, actions
         });
       } else {
         const isHit = sp.data.symbol === selectedSymbol;
-        node.className = isHit ? "sym-tok hit" : "sym-tok";
+        const kind = kindOf?.(sp.data.symbol);
+        node.className = `sym-tok${kind ? ` k-${kind}` : ""}${isHit ? " hit" : ""}`;
         const trigger = () => actions.selectSymbol(sp.data.symbol, lineNo);
         node.addEventListener("click", trigger);
         node.addEventListener("keydown", (e) => {
@@ -614,7 +626,8 @@ export function createCodePane(host, store, actions) {
             spansByLine.get(lineNo),
             state.selectedSymbol,
             actions,
-            lineNo
+            lineNo,
+            (id) => stage?.symbols?.[id]?.kind
           );
         }
 
@@ -649,6 +662,22 @@ export function createCodePane(host, store, actions) {
     }
 
     frag.appendChild(scroller);
+
+    // 颜色图例：只给有讲解的名字上色，按类别区分
+    if (!capsule && codeData?.text) {
+      const legend = document.createElement("div");
+      legend.className = "code-legend";
+      for (const [cls, label] of [
+        ["k-function", "函数"], ["k-class", "类与模块"], ["k-value", "变量"],
+        ["k-param", "参数"], ["nu", "数字"], ["st", "字符串"],
+      ]) {
+        const item = document.createElement("span");
+        item.className = cls;
+        item.textContent = label;
+        legend.appendChild(item);
+      }
+      frag.appendChild(legend);
+    }
     host.replaceChildren(frag);
     scroller.scrollTop = prevScrollTop;
   }

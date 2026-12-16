@@ -423,9 +423,24 @@ summary:focus-visible {
   font-style: italic;
 }
 
-.st {
-  color: var(--ink-2);
+.st { color: var(--hl-str); }
+.nu { color: var(--hl-num); }
+
+/* 有讲解的名字按类别上色（色相刻意比维度色更深、更灰，避免混淆） */
+.k-function { color: var(--hl-fn); }
+.k-class, .k-module { color: var(--hl-cls); }
+.k-value { color: var(--hl-var); }
+.k-param { color: var(--hl-var); font-style: italic; }
+
+.code-legend {
+  display: flex;
+  gap: 14px;
+  padding: 6px 16px 7px 52px;
+  border-top: 1px solid var(--rule-soft);
+  font-size: 11.5px;
+  flex-shrink: 0;
 }
+.code-legend .nu, .code-legend .st { font-family: inherit; }
 
 .sym-tok {
   cursor: pointer;
