@@ -19,10 +19,10 @@ export function mountLossScalar(host, { node, stage, trace }) {
 
   const { main, legend, readout, caption } = createFigureShell(
     host,
-    node.L3_view?.caption || "整批损失是对批内所有样本归约得到的单个标量"
+    node.L3_view?.caption || "64 张图各自的损失取平均，得到一个数"
   );
 
-  addLegendRow(legend, "()", "标量（0 维张量），没有行、列或批次轴", "d-n");
+  addLegendRow(legend, "()", "标量：只有一个数，没有任何轴", "d-n");
   addLegendRow(
     legend,
     "基线",
@@ -45,7 +45,7 @@ export function mountLossScalar(host, { node, stage, trace }) {
     readout.appendChild(document.createTextNode("）损失 "));
     readout.appendChild(elText("b", sampleLoss.toFixed(4)));
     readout.appendChild(document.createElement("br"));
-    readout.appendChild(document.createTextNode("悬停下方标尺标记或类别权重条查看详细读数。"));
+    readout.appendChild(document.createTextNode(""));
   };
   resetReadout();
   legend.appendChild(readout);
@@ -55,7 +55,7 @@ export function mountLossScalar(host, { node, stage, trace }) {
   const hero = document.createElement("div");
   hero.className = "loss-hero";
   hero.appendChild(elText("span", batchLoss.toFixed(4), "loss-big"));
-  hero.appendChild(elText("span", `${ls.criterion || "CrossEntropyLoss"} · 整批平均`, "loss-sub"));
+  hero.appendChild(elText("span", "整批 64 张的平均损失", "loss-sub"));
   main.appendChild(hero);
 
   // Horizontal ruler 0..maxScale

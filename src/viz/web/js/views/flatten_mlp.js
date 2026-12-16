@@ -34,7 +34,7 @@ export function mountFlattenMlp(host, { node, trace }) {
 
   const resetReadout = () => {
     readout.replaceChildren(
-      document.createTextNode("悬停 784 展平条或左侧原图看像素对应关系；悬停下方 256 柱看隐藏单元激活。")
+      document.createTextNode("")
     );
   };
   resetReadout();

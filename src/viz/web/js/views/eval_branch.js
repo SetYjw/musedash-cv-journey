@@ -39,7 +39,7 @@ export function mountEvalBranch(host, { stage, trace }) {
     readout.appendChild(document.createTextNode("，预测 "));
     readout.appendChild(elText("b", sam.pred_name ?? String(predLabel)));
     readout.appendChild(document.createElement("br"));
-    readout.appendChild(document.createTextNode("悬停下方得分柱查看该验证样本在各类上的得分或概率。"));
+    readout.appendChild(document.createTextNode(""));
   };
   resetReadout();
   legend.appendChild(readout);

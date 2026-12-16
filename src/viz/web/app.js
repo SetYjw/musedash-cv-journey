@@ -1,432 +1,955 @@
 /**
- * V3 frontend entrypoint: loads /api/course + /api/progress, manages trace/snippet/probe
- * lifecycles, 409 silent refresh, keyboard shortcuts, and theme reactivity.
+ * V4 Teaching Workbench entry point & controller.
  */
 
 import {
-  ApiClientError,
+  abortInFlightCode,
+  abortInFlightProbe,
   abortInFlightTrace,
+  ApiClientError,
+  fetchCode,
   fetchCourse,
   fetchProbe,
   fetchProgress,
-  fetchSnippet,
   fetchTrace,
 } from "./js/api.js";
-import {
-  clearRevisionCaches,
-  defaultPickForStage,
-  getOrderedCapsuleNodes,
-  notify,
-  resetFolds,
-  state,
-  subscribe,
-} from "./js/store.js";
-import { renderAxis } from "./js/axis.js";
-import { renderDetail, renderDetailVisual, updateDetailCode } from "./js/detail.js";
+import { createCodePane } from "./js/code_pane.js";
+import { createInspector } from "./js/inspector.js";
+import { renderStepBar } from "./js/step_bar.js";
+import { createStore } from "./js/store.js";
 
-const stageNavEl = document.getElementById("stage-nav");
-const topProgressEl = document.getElementById("top-progress");
-const syncBtnEl = document.getElementById("sync-btn");
-const axisInnerEl = document.getElementById("axis-inner");
-const detailPaneEl = document.getElementById("detail-pane");
+const store = createStore();
+const topBarEl = document.getElementById("top-bar");
+const stepBarEl = document.getElementById("step-bar");
+const codePaneEl = document.getElementById("code-pane");
+const inspectorEl = document.getElementById("inspector");
 
-function renderTopbar() {
-  if (!state.course) return;
-  const nextTask = state.progress?.next_task;
+let codeSeq = 0;
+let traceSeq = 0;
+let probeSeq = 0;
 
-  const navFrag = document.createDocumentFragment();
-  for (const st of state.course.stages) {
-    const btn = document.createElement("button");
-    btn.className = "stage-btn";
-    btn.type = "button";
-    const isActive = !state.activeCapsule && st.id === state.activeStage;
-    btn.setAttribute("aria-pressed", String(isActive));
-    btn.textContent = st.label;
+// Track passive scrollspy step independently so scrolling doesn't disrupt inspector
+let visualStepId = null;
 
-    if (nextTask && nextTask.stage === st.id && (state.activeCapsule || st.id !== state.activeStage)) {
-      const dot = document.createElement("i");
-      dot.className = "next-dot";
-      dot.title = "建议下一步在这里";
-      btn.appendChild(dot);
-    }
+function isDarkEffective() {
+  const explicit = document.documentElement.dataset.theme;
+  if (explicit === "dark") return true;
+  if (explicit === "light") return false;
+  return Boolean(
+    window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
+}
 
-    btn.addEventListener("click", () => actions.selectStage(st.id));
-    navFrag.appendChild(btn);
+function applyTheme(mode) {
+  store.state.theme = mode;
+  if (mode === "dark" || mode === "light") {
+    document.documentElement.dataset.theme = mode;
+  } else {
+    delete document.documentElement.dataset.theme;
   }
-  stageNavEl.replaceChildren(navFrag);
+  try {
+    localStorage.setItem("viz-v4-theme", mode);
+  } catch {
+    // ignore storage errors
+  }
+}
 
-  const summary = state.progress?.stage_summary?.[state.activeStage];
-  const stageObj = state.course.stages.find((s) => s.id === state.activeStage);
-  topProgressEl.replaceChildren();
-  const capsule = state.activeCapsule && state.course.capsules.find((c) => c.id === state.activeCapsule);
+function initTheme() {
+  const params = new URLSearchParams(window.location.search);
+  const queryTheme = params.get("theme");
+  if (queryTheme === "dark" || queryTheme === "light") {
+    applyTheme(queryTheme);
+    return;
+  }
+  try {
+    const saved = localStorage.getItem("viz-v4-theme");
+    if (saved === "dark" || saved === "light") {
+      applyTheme(saved);
+      return;
+    }
+  } catch {
+    // ignore
+  }
+  applyTheme("auto");
+}
+
+function stageTabLabel(stage) {
+  if (stage.id === "v1") return "V1 实机训练";
+  return stage.title;
+}
+
+function formatProgressText(stage, progress) {
+  const summary = progress?.stage_summary?.[stage?.id];
+  if (!summary) return "";
+  return `${stage.short_label} 已完成 ${summary.done} / ${summary.total}`;
+}
+
+function renderTopBar() {
+  const { state } = store;
+  const stage = store.getStage();
+  const capsule = store.getCapsule();
+  const frag = document.createDocumentFragment();
+
+  const brand = document.createElement("span");
+  brand.className = "brand";
+  brand.textContent = "Muse Dash 教学台";
+  frag.appendChild(brand);
+
+  if (!capsule && state.course?.stages) {
+    const seg = document.createElement("div");
+    seg.className = "stage-seg";
+    seg.setAttribute("role", "tablist");
+    seg.setAttribute("aria-label", "学习阶段");
+    for (const st of state.course.stages) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = st.id === state.stageId ? "stage-btn on" : "stage-btn";
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", st.id === state.stageId ? "true" : "false");
+      btn.textContent = stageTabLabel(st);
+      btn.addEventListener("click", () => actions.selectStage(st.id));
+      seg.appendChild(btn);
+    }
+    frag.appendChild(seg);
+  }
+
+  const spacer = document.createElement("span");
+  spacer.className = "top-spacer";
+  frag.appendChild(spacer);
+
   if (capsule) {
-    // 胶囊打开时，顶栏进度跟随胶囊，而不是背后的训练阶段。
-    const states = Object.values(state.progress?.capsule_status?.[capsule.id]?.nodes || {});
-    const learn = states.filter((s) => s !== "ready");
-    if (learn.length) {
-      topProgressEl.appendChild(document.createTextNode(`${capsule.label} 已完成 `));
-      const strong = document.createElement("strong");
-      strong.textContent = `${learn.filter((s) => s === "completed").length} / ${learn.length}`;
-      topProgressEl.appendChild(strong);
-    } else {
-      topProgressEl.textContent = `${capsule.label} · 仓库已提供`;
+    const capLbl = document.createElement("span");
+    capLbl.className = "top-progress";
+    capLbl.textContent = capsule.short_label;
+    frag.appendChild(capLbl);
+  } else {
+    const progText = formatProgressText(stage, state.progress);
+    if (progText) {
+      const progSpan = document.createElement("span");
+      progSpan.className = "top-progress";
+      progSpan.textContent = progText;
+      frag.appendChild(progSpan);
     }
-  } else if (summary && stageObj) {
-    topProgressEl.appendChild(document.createTextNode(`${stageObj.short_label} 已完成 `));
-    const strong = document.createElement("strong");
-    strong.textContent = `${summary.done} / ${summary.total}`;
-    topProgressEl.appendChild(strong);
+
+    const nextTask = state.progress?.next_task;
+    if (nextTask && nextTask.label) {
+      const nextBtn = document.createElement("button");
+      nextBtn.type = "button";
+      nextBtn.className = "top-next";
+      nextBtn.textContent = nextTask.label.replace(/\s*·\s*/, "：");
+      nextBtn.addEventListener("click", () =>
+        actions.jumpToStageStep(nextTask.stage, nextTask.step, nextTask.substep)
+      );
+      frag.appendChild(nextBtn);
+    }
   }
 
-  syncBtnEl.disabled = state.syncing;
-  syncBtnEl.textContent = state.syncing ? "同步中…" : "同步进度";
+  const themeBtn = document.createElement("button");
+  themeBtn.type = "button";
+  themeBtn.className = "theme-btn";
+  const dark = isDarkEffective();
+  themeBtn.textContent = dark ? "浅色" : "深色";
+  themeBtn.setAttribute("aria-label", dark ? "切换到浅色主题" : "切换到深色主题");
+  themeBtn.addEventListener("click", () => {
+    applyTheme(isDarkEffective() ? "light" : "dark");
+    renderAll();
+  });
+  frag.appendChild(themeBtn);
+
+  topBarEl.replaceChildren(frag);
 }
 
-async function refreshProgress(silent = true) {
-  if (!silent) {
-    state.syncing = true;
-    notify("topbar");
+function renderStepBarOnly() {
+  if (visualStepId && !store.state.capsuleId && visualStepId !== store.state.stepId) {
+    const proxyStore = {
+      ...store,
+      state: { ...store.state, stepId: visualStepId },
+    };
+    renderStepBar(stepBarEl, proxyStore, actions);
+    return;
   }
+  renderStepBar(stepBarEl, store, actions);
+}
+
+const codePane = createCodePane(codePaneEl, store, actionsProxy());
+const inspector = createInspector(inspectorEl, store, actionsProxy());
+
+function actionsProxy() {
+  return new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        return (...args) => actions[prop](...args);
+      },
+    }
+  );
+}
+
+function renderAll() {
+  renderTopBar();
+  renderStepBarOnly();
+  codePane.render();
+  inspector.render();
+}
+
+async function handleRevisionStale(err) {
+  if (err instanceof ApiClientError && err.status === 409) {
+    if (err.payload?.current_revision) {
+      store.state.revision = err.payload.current_revision;
+    }
+    try {
+      const prog = await fetchProgress();
+      store.state.progress = prog;
+      store.state.revision = prog.revision;
+    } catch {
+      // keep current_revision fallback
+    }
+    return true;
+  }
+  return false;
+}
+
+async function loadCode({
+  stage,
+  doc,
+  mode = "reference",
+  step = null,
+  scrollAnchor = null,
+  scrollLine = null,
+  flash = false,
+  smooth = false,
+  retried = false,
+} = {}) {
+  const seq = ++codeSeq;
+  store.state.codeLoading = true;
+  store.state.codeError = null;
+  codePane.render();
+
   try {
-    const prevRev = state.revision;
-    const prog = await fetchProgress();
-    state.progress = prog;
-    state.revision = prog.revision || null;
-    if (prevRev && state.revision && prevRev !== state.revision) {
-      clearRevisionCaches();
+    const data = await fetchCode({
+      stage,
+      doc,
+      mode,
+      step,
+      revision: store.state.revision,
+    });
+    if (seq !== codeSeq) return null;
+    store.state.codeData = data;
+    store.state.codeLoading = false;
+    store.state.codeError = null;
+    if (data.revision) store.state.revision = data.revision;
+
+    // Resolve anchor to highlight
+    const targetAnchor = scrollAnchor || store.state.activeAnchor || data.focus_anchor;
+    if (!store.state.capsuleId && targetAnchor && data.anchors?.[targetAnchor]) {
+      store.state.activeAnchor = targetAnchor;
     }
-    return prog;
-  } finally {
-    if (!silent) {
-      state.syncing = false;
+
+    codePane.render();
+    inspector.render();
+
+    const targetLine =
+      scrollLine ||
+      (targetAnchor && data.anchors?.[targetAnchor]?.line) ||
+      (data.focus_anchor && data.anchors?.[data.focus_anchor]?.line) ||
+      null;
+    if (targetLine) {
+      codePane.scrollToLine(targetLine, { flash, smooth });
     }
-    notify("topbar", "axis");
+    return data;
+  } catch (err) {
+    if (err?.name === "AbortError" || seq !== codeSeq) return null;
+    if (!retried && (await handleRevisionStale(err))) {
+      return loadCode({
+        stage,
+        doc,
+        mode,
+        step,
+        scrollAnchor,
+        scrollLine,
+        flash,
+        smooth,
+        retried: true,
+      });
+    }
+    store.state.codeLoading = false;
+    store.state.codeError = err?.message || "无法读取代码。";
+    codePane.render();
+    return null;
   }
 }
 
-async function runTrace(allowRetry = true) {
-  const seq = ++state.traceSeq;
-  state.traceStatus = "loading";
-  state.traceError = null;
-  notify("detail-visual", "axis");
-
-  const stage = state.activeStage;
-  const pick = { ...state.pick };
-  const seed = state.seed;
+async function loadTrace({ stage, pick, seed, retried = false } = {}) {
+  const seq = ++traceSeq;
+  store.state.traceLoading = true;
+  store.state.traceError = null;
+  inspector.render();
 
   try {
-    const payload = await fetchTrace({
+    const data = await fetchTrace({
       stage,
       pick,
       seed,
-      revision: state.revision,
+      revision: store.state.revision,
     });
-    if (seq !== state.traceSeq) return;
-    if (payload.revision && state.revision && payload.revision !== state.revision) {
-      state.revision = payload.revision;
-    }
-    state.trace = payload;
-    state.traceStatus = "ready";
-    state.traceError = null;
-    notify("axis", "detail-chrome");
+    if (seq !== traceSeq) return null;
+    store.state.traceData = data;
+    store.state.traceLoading = false;
+    store.state.traceError = null;
+    if (data.revision) store.state.revision = data.revision;
+    inspector.render();
+    return data;
   } catch (err) {
-    if (err?.name === "AbortError" || seq !== state.traceSeq) return;
-    if (err instanceof ApiClientError && err.status === 409 && allowRetry) {
-      try {
-        await refreshProgress(true);
-      } catch {
-        // Fall through to retry or error display
-      }
-      if (seq === state.traceSeq) {
-        return runTrace(false);
-      }
-      return;
+    if (err?.name === "AbortError" || seq !== traceSeq) return null;
+    if (!retried && (await handleRevisionStale(err))) {
+      return loadTrace({ stage, pick, seed, retried: true });
     }
-    state.trace = null;
-    state.traceStatus = "error";
-    state.traceError = {
-      code: err instanceof ApiClientError ? err.code : "network_error",
-      message: err?.message || "无法连接本地教学服务。",
-    };
-    notify("axis", "detail-chrome");
+    store.state.traceLoading = false;
+    store.state.traceError = err?.message || "无法计算当前批次数值。";
+    inspector.render();
+    return null;
   }
 }
 
-async function loadSnippet(ref, allowRetry = true) {
-  if (!ref) return;
-  if (state.snippets[ref] && !state.snippets[ref]._error) {
-    notify("detail-code");
-    return;
-  }
+async function loadProbe({ probe_id, retried = false } = {}) {
+  const seq = ++probeSeq;
+  store.state.probeLoading = true;
+  store.state.probeError = null;
+  inspector.render();
 
   try {
-    const data = await fetchSnippet({ ref, revision: state.revision });
-    state.snippets[ref] = data;
-    notify("detail-code");
+    const data = await fetchProbe({
+      probe_id,
+      revision: store.state.revision,
+    });
+    if (seq !== probeSeq) return null;
+    store.state.probeData = data;
+    store.state.probeLoading = false;
+    store.state.probeError = null;
+    if (data.revision) store.state.revision = data.revision;
+    inspector.render();
+    return data;
   } catch (err) {
-    if (err?.name === "AbortError") return;
-    if (err instanceof ApiClientError && err.status === 409 && allowRetry) {
-      try {
-        await refreshProgress(true);
-      } catch {
-        // ignore
-      }
-      return loadSnippet(ref, false);
+    if (err?.name === "AbortError" || seq !== probeSeq) return null;
+    if (!retried && (await handleRevisionStale(err))) {
+      return loadProbe({ probe_id, retried: true });
     }
-    state.snippets[ref] = { _error: err?.message || "暂时无法读取该代码片段。" };
-    notify("detail-code");
+    store.state.probeLoading = false;
+    store.state.probeError = err?.message || "无法加载演示数据。";
+    inspector.render();
+    return null;
   }
 }
 
-async function loadProbe(probeId) {
-  if (!probeId) return;
-  const existing = state.probes[probeId];
-  if (existing && (existing._loading || existing.ok)) return;
-
-  state.probes[probeId] = { _loading: true };
-  notify("detail-visual");
-
-  try {
-    let res = await fetchProbe({ probe_id: probeId, mode: "auto" });
-    if (!res.ok && res.learner_not_implemented) {
-      res = await fetchProbe({ probe_id: probeId, mode: "solution" });
-    }
-    if (!res.ok) {
-      state.probes[probeId] = { _error: res.error || "探测未能完成。" };
-    } else {
-      state.probes[probeId] = res;
-    }
-    notify("detail-chrome");
-  } catch (err) {
-    state.probes[probeId] = { _error: err?.message || "无法运行探针。" };
-    notify("detail-visual");
+function getCurrentLine() {
+  const { state } = store;
+  if (state.activeAnchor && state.codeData?.anchors?.[state.activeAnchor]) {
+    return state.codeData.anchors[state.activeAnchor].line;
   }
+  return 1;
+}
+
+function flattenStageSubsteps(stage) {
+  const list = [];
+  for (const step of stage?.steps || []) {
+    for (const sub of step.substeps || []) {
+      list.push({ stepId: step.id, substepId: sub.id });
+    }
+  }
+  return list;
 }
 
 const actions = {
-  selectStage(stageId) {
-    const changingStage = state.activeStage !== stageId;
-    const leavingCapsule = state.activeCapsule !== null;
-    if (!changingStage && !leavingCapsule) return;
+  async selectStage(stageId, targetStepId = null, targetSubstepId = null) {
+    const stage = store.getStage(stageId);
+    if (!stage) return;
 
-    state.activeCapsule = null;
-    state.activeCapsuleNode = null;
+    abortInFlightProbe();
+    const step = store.getStep(stage, targetStepId || stage.steps[0]?.id);
+    const substep = store.getSubstep(step, targetSubstepId || step?.default_substep);
+    const pick = store.defaultPickForStage(stageId);
+    const seed = stage.default_seed ?? 42;
 
-    if (changingStage) {
-      // Save current stage's pick/seed
-      state.stagePicks[state.activeStage] = { pick: { ...state.pick }, seed: state.seed };
-      state.activeStage = stageId;
-      const saved = state.stagePicks[stageId] || { pick: defaultPickForStage(stageId), seed: 42 };
-      state.pick = { ...saved.pick };
-      state.seed = saved.seed;
-      state.trace = null;
-      resetFolds();
-      notify("topbar", "axis", "detail-chrome");
-      runTrace();
-    } else {
-      resetFolds();
-      notify("topbar", "axis", "detail-chrome");
-      if (!state.trace && state.traceStatus !== "loading") {
-        runTrace();
-      }
-    }
+    visualStepId = null;
+    store.update({
+      capsuleId: null,
+      capsuleQuestionId: null,
+      probeData: null,
+      probeError: null,
+      savedSnapshot: null,
+      highlightLines: null,
+      stageId: stage.id,
+      stepId: step.id,
+      substepId: substep.id,
+      docId: substep.doc || stage.documents[0].id,
+      selectedSymbol: null,
+      activeAnchor: substep.anchor,
+      jumpStack: [],
+      showDiff: false,
+      codeData: null,
+      traceData: null,
+      tracePick: pick,
+      traceSeed: seed,
+    });
+
+    renderAll();
+
+    await Promise.all([
+      loadCode({
+        stage: stage.id,
+        doc: store.state.docId,
+        mode: store.state.codeMode,
+        step: store.state.codeMode === "learner" ? substep.id : null,
+        scrollAnchor: substep.anchor,
+        smooth: false,
+      }),
+      loadTrace({
+        stage: stage.id,
+        pick,
+        seed,
+      }),
+    ]);
   },
 
-  selectSlot(slotId) {
-    if (!state.activeCapsule && state.activeSlot === slotId) return;
-    state.activeCapsule = null;
-    state.activeCapsuleNode = null;
-    state.activeSlot = slotId;
-    resetFolds();
-    notify("topbar", "axis", "detail-chrome");
-  },
-
-  openCapsule(capsuleId) {
-    const nodes = getOrderedCapsuleNodes(capsuleId);
-    if (!nodes.length) return;
-    state.activeCapsule = capsuleId;
-    state.activeCapsuleNode = nodes[0].node_id;
-    resetFolds();
-    notify("topbar", "axis", "detail-chrome");
-  },
-
-  closeCapsule() {
-    if (!state.activeCapsule) return;
-    state.activeCapsule = null;
-    state.activeCapsuleNode = null;
-    resetFolds();
-    notify("topbar", "axis", "detail-chrome");
-  },
-
-  selectCapsuleNode(nodeId) {
-    if (state.activeCapsuleNode === nodeId) return;
-    state.activeCapsuleNode = nodeId;
-    resetFolds();
-    notify("axis", "detail-chrome");
-  },
-
-  changePick(pick) {
-    state.pick = pick;
-    state.stagePicks[state.activeStage] = { pick: { ...pick }, seed: state.seed };
-    runTrace();
-  },
-
-  rerollSample() {
-    state.seed = (state.seed + 1) % 2147483647;
-    state.stagePicks[state.activeStage] = { pick: { ...state.pick }, seed: state.seed };
-    runTrace();
-  },
-
-  stepStation(delta) {
-    if (state.activeCapsule) {
-      const nodes = getOrderedCapsuleNodes(state.activeCapsule);
-      const idx = nodes.findIndex((n) => n.node_id === state.activeCapsuleNode);
-      const next = nodes[Math.min(Math.max(idx + delta, 0), nodes.length - 1)];
-      if (next) actions.selectCapsuleNode(next.node_id);
+  async jumpToStageStep(stageId, stepId, substepId) {
+    if (stageId !== store.state.stageId || store.state.capsuleId) {
+      await actions.selectStage(stageId, stepId, substepId);
       return;
     }
-    const slots = state.course?.slots || [];
-    const idx = slots.findIndex((s) => s.id === state.activeSlot);
-    const next = slots[Math.min(Math.max(idx + delta, 0), slots.length - 1)];
-    if (next) actions.selectSlot(next.id);
+    await actions.jumpToStep(stepId, substepId);
   },
 
-  async syncProgress() {
-    const prevRev = state.revision;
-    try {
-      await refreshProgress(false);
-      // Do NOT jump away from user's current stage/slot!
-      if (prevRev && state.revision && prevRev !== state.revision) {
-        if (state.activeCapsule) {
-          notify("detail-chrome");
-        } else {
-          runTrace();
-        }
-      } else {
-        notify("detail-chrome");
-      }
-    } catch {
-      // Keep existing UI intact on transient sync error
+  async selectStep(stepId) {
+    const stage = store.getStage();
+    const step = store.getStep(stage, stepId);
+    if (!step) return;
+    const sub = store.getSubstep(step, step.default_substep);
+    await actions.jumpToStep(step.id, sub.id);
+  },
+
+  async selectSubstep(substepId) {
+    await actions.jumpToStep(store.state.stepId, substepId);
+  },
+
+  async jumpToStep(stepId, substepId) {
+    const stage = store.getStage();
+    const step = store.getStep(stage, stepId);
+    const substep = store.getSubstep(step, substepId);
+    if (!stage || !step || !substep) return;
+
+    const targetDoc = substep.doc || store.state.docId;
+    const docChanged = targetDoc !== store.state.docId;
+    const needFetch = docChanged || store.state.codeMode === "learner" || !store.state.codeData;
+
+    visualStepId = null;
+    store.update({
+      stepId: step.id,
+      substepId: substep.id,
+      docId: targetDoc,
+      selectedSymbol: null,
+      activeAnchor: substep.anchor,
+      jumpStack: docChanged ? [] : store.state.jumpStack,
+    });
+
+    renderAll();
+
+    if (needFetch) {
+      await loadCode({
+        stage: stage.id,
+        doc: targetDoc,
+        mode: store.state.codeMode,
+        step: store.state.codeMode === "learner" ? substep.id : null,
+        scrollAnchor: substep.anchor,
+        smooth: !docChanged,
+      });
+    } else if (substep.anchor && store.state.codeData?.anchors?.[substep.anchor]) {
+      codePane.scrollToLine(store.state.codeData.anchors[substep.anchor].line, {
+        smooth: true,
+      });
     }
   },
 
-  ensureSnippet(node) {
-    const code = node?.L5_code;
-    if (!code) return;
-    const ref = state.codeShowSolution && code.solution_ref ? code.solution_ref : code.ref;
-    loadSnippet(ref);
+  onScrollSection(sectionId) {
+    if (store.state.capsuleId || store.state.selectedSymbol) return;
+    visualStepId = sectionId;
+    renderStepBarOnly();
   },
 
-  toggleCodeSolution(node) {
-    state.codeShowSolution = !state.codeShowSolution;
-    notify("detail-code");
-    actions.ensureSnippet(node);
+  async selectDoc(docId) {
+    const stage = store.getStage();
+    if (!stage || docId === store.state.docId) return;
+    store.update({
+      docId,
+      selectedSymbol: null,
+      jumpStack: [],
+    });
+    renderAll();
+    await loadCode({
+      stage: stage.id,
+      doc: docId,
+      mode: store.state.codeMode,
+      step: store.state.codeMode === "learner" ? store.state.substepId : null,
+      smooth: false,
+    });
   },
 
-  loadProbe(probeId) {
-    loadProbe(probeId);
+  async selectSymbol(symbolId, clickedLine) {
+    const stage = store.getStage();
+    const card = stage?.symbols?.[symbolId];
+    if (!card) return;
+
+    const targetDoc = card.doc || store.state.docId;
+    if (targetDoc !== store.state.docId) {
+      store.state.jumpStack.push({
+        docId: store.state.docId,
+        line: clickedLine || getCurrentLine(),
+        symbol: store.state.selectedSymbol,
+      });
+      store.update({
+        docId: targetDoc,
+        selectedSymbol: symbolId,
+        activeAnchor: card.defined_anchor || store.state.activeAnchor,
+      });
+      renderAll();
+      await loadCode({
+        stage: stage.id,
+        doc: targetDoc,
+        mode: store.state.codeMode,
+        step: store.state.codeMode === "learner" ? store.state.substepId : null,
+        scrollAnchor: card.defined_anchor,
+        flash: true,
+        smooth: false,
+      });
+      return;
+    }
+
+    store.update({ selectedSymbol: symbolId });
+    codePane.render();
+    inspector.render();
+    inspectorEl.scrollTop = 0;
+
+    // If selected from inspector ("本步用到" / call_args), scroll to definition line
+    if (clickedLine == null && card.defined_anchor && store.state.codeData?.anchors?.[card.defined_anchor]) {
+      codePane.scrollToLine(store.state.codeData.anchors[card.defined_anchor].line, {
+        flash: true,
+        smooth: true,
+      });
+    }
+  },
+
+  clearSymbol() {
+    if (!store.state.selectedSymbol) return;
+    store.update({ selectedSymbol: null });
+    codePane.render();
+    inspector.render();
+  },
+
+  async jumpToLink({ docId, anchor, symbol }) {
+    const stage = store.getStage();
+    if (!stage) return;
+
+    if (docId && docId !== store.state.docId) {
+      store.state.jumpStack.push({
+        docId: store.state.docId,
+        line: getCurrentLine(),
+        symbol: store.state.selectedSymbol,
+      });
+      store.update({
+        docId,
+        activeAnchor: anchor || store.state.activeAnchor,
+      });
+      renderAll();
+      await loadCode({
+        stage: stage.id,
+        doc: docId,
+        mode: store.state.codeMode,
+        step: store.state.codeMode === "learner" ? store.state.substepId : null,
+        scrollAnchor: anchor,
+        flash: true,
+        smooth: false,
+      });
+      return;
+    }
+
+    const a = anchor && store.state.codeData?.anchors?.[anchor];
+    if (a) {
+      codePane.scrollToLine(a.line, { flash: true, smooth: true });
+    } else if (symbol && stage.symbols?.[symbol]) {
+      await actions.selectSymbol(symbol, null);
+    }
+  },
+
+  async followCrossLink(cl, fromLine) {
+    const stage = store.getStage();
+    if (!stage || !cl?.target_doc) return;
+    store.state.jumpStack.push({
+      docId: store.state.docId,
+      line: fromLine || getCurrentLine(),
+      symbol: store.state.selectedSymbol,
+    });
+    store.update({
+      docId: cl.target_doc,
+      selectedSymbol: null,
+      activeAnchor: cl.target_anchor || null,
+    });
+    renderAll();
+    await loadCode({
+      stage: stage.id,
+      doc: cl.target_doc,
+      mode: store.state.codeMode,
+      step: store.state.codeMode === "learner" ? store.state.substepId : null,
+      scrollAnchor: cl.target_anchor,
+      flash: true,
+      smooth: false,
+    });
+  },
+
+  async popJumpStack() {
+    if (store.state.jumpStack.length === 0) return;
+    const prev = store.state.jumpStack.pop();
+    const stage = store.getStage();
+    store.update({
+      docId: prev.docId,
+      selectedSymbol: prev.symbol || null,
+    });
+    renderAll();
+    await loadCode({
+      stage: stage.id,
+      doc: prev.docId,
+      mode: store.state.codeMode,
+      step: store.state.codeMode === "learner" ? store.state.substepId : null,
+      scrollLine: prev.line,
+      flash: true,
+      smooth: false,
+    });
+  },
+
+  async setCodeMode(mode) {
+    if (mode === store.state.codeMode) return;
+    store.update({
+      codeMode: mode,
+      showDiff: mode === "reference" ? store.state.showDiff : false,
+    });
+    renderAll();
+    await loadCode({
+      stage: store.state.stageId,
+      doc: store.state.docId,
+      mode,
+      step: mode === "learner" ? store.state.substepId : null,
+      scrollAnchor: store.state.activeAnchor,
+      smooth: false,
+    });
+  },
+
+  setReadMode(mode) {
+    if (mode === store.state.readMode) return;
+    store.update({
+      readMode: mode,
+      selectedSymbol: mode === "recite" ? null : store.state.selectedSymbol,
+    });
+    codePane.render();
+    inspector.render();
+  },
+
+  setReciteLevel(level) {
+    if (level === store.state.reciteLevel) return;
+    store.state.revealedMasks.clear();
+    store.update({ reciteLevel: level });
+    codePane.render();
+  },
+
+  revealMask(key) {
+    store.state.revealedMasks.add(key);
+    codePane.render();
+  },
+
+  resetMasks() {
+    store.state.revealedMasks.clear();
+    codePane.render();
+  },
+
+  toggleCheck(key) {
+    if (store.state.checkedItems.has(key)) {
+      store.state.checkedItems.delete(key);
+    } else {
+      store.state.checkedItems.add(key);
+    }
+    inspector.render();
+  },
+
+  toggleShowDiff() {
+    store.update({ showDiff: !store.state.showDiff });
+    codePane.render();
+  },
+
+  async pickSampleByClass(classIdx) {
+    const pick = { by: "class", value: classIdx };
+    const nextSeed = store.state.traceSeed;
+    store.update({ tracePick: pick });
+    await loadTrace({ stage: store.state.stageId, pick, seed: nextSeed });
+  },
+
+  async pickRandomSample() {
+    const nextSeed = (store.state.traceSeed + 1) % 100000;
+    const pick = { by: "random", value: null };
+    store.update({ tracePick: pick, traceSeed: nextSeed });
+    await loadTrace({ stage: store.state.stageId, pick, seed: nextSeed });
+  },
+
+  async reloadCode() {
+    const cap = store.getCapsule();
+    if (cap) {
+      const q = store.getCapsuleQuestion(cap);
+      await loadCode({ stage: cap.id, doc: q.doc, smooth: false });
+    } else {
+      await loadCode({
+        stage: store.state.stageId,
+        doc: store.state.docId,
+        mode: store.state.codeMode,
+        step: store.state.codeMode === "learner" ? store.state.substepId : null,
+        scrollAnchor: store.state.activeAnchor,
+      });
+    }
+  },
+
+  async reloadTrace() {
+    await loadTrace({
+      stage: store.state.stageId,
+      pick: store.state.tracePick,
+      seed: store.state.traceSeed,
+    });
+  },
+
+  async reloadProbe() {
+    const q = store.getCapsuleQuestion();
+    if (q) await loadProbe({ probe_id: q.probe_id });
+  },
+
+  async openCapsule(capsuleId, questionId = null) {
+    const capsule = store.getCapsule(capsuleId);
+    if (!capsule) return;
+
+    if (!store.state.capsuleId) {
+      store.state.savedSnapshot = {
+        stageId: store.state.stageId,
+        stepId: store.state.stepId,
+        substepId: store.state.substepId,
+        docId: store.state.docId,
+        codeMode: store.state.codeMode,
+        readMode: store.state.readMode,
+        selectedSymbol: store.state.selectedSymbol,
+        activeAnchor: store.state.activeAnchor,
+        jumpStack: [...store.state.jumpStack],
+        tracePick: { ...store.state.tracePick },
+        traceSeed: store.state.traceSeed,
+        showDiff: store.state.showDiff,
+      };
+    }
+
+    const q = store.getCapsuleQuestion(capsule, questionId || capsule.questions[0]?.id);
+    abortInFlightTrace();
+    store.update({
+      capsuleId: capsule.id,
+      capsuleQuestionId: q.id,
+      codeData: null,
+      probeData: null,
+      probeError: null,
+      highlightLines: null,
+    });
+    renderAll();
+
+    await Promise.all([
+      loadCode({ stage: capsule.id, doc: q.doc, smooth: false }),
+      loadProbe({ probe_id: q.probe_id }),
+    ]);
+  },
+
+  async selectCapsuleQuestion(questionId) {
+    const capsule = store.getCapsule();
+    if (!capsule || questionId === store.state.capsuleQuestionId) return;
+    const prevQ = store.getCapsuleQuestion(capsule);
+    const nextQ = store.getCapsuleQuestion(capsule, questionId);
+    if (!nextQ) return;
+
+    const sameProbe = prevQ?.probe_id === nextQ.probe_id && Boolean(store.state.probeData);
+    store.update({
+      capsuleQuestionId: nextQ.id,
+      codeData: null,
+      highlightLines: null,
+      probeData: sameProbe ? store.state.probeData : null,
+      probeError: null,
+    });
+    renderAll();
+
+    const tasks = [loadCode({ stage: capsule.id, doc: nextQ.doc, smooth: false })];
+    if (!sameProbe) {
+      tasks.push(loadProbe({ probe_id: nextQ.probe_id }));
+    }
+    await Promise.all(tasks);
+  },
+
+  setHighlightLines(lines) {
+    store.state.highlightLines = Array.isArray(lines) ? lines : null;
+    codePane.render();
+  },
+
+  async closeCapsule() {
+    if (!store.state.capsuleId) return;
+    abortInFlightProbe();
+    abortInFlightCode();
+    const snap = store.state.savedSnapshot;
+    store.update({
+      capsuleId: null,
+      capsuleQuestionId: null,
+      probeData: null,
+      probeError: null,
+      highlightLines: null,
+      savedSnapshot: null,
+      ...(snap || {}),
+      codeData: null,
+    });
+    renderAll();
+
+    await loadCode({
+      stage: store.state.stageId,
+      doc: store.state.docId,
+      mode: store.state.codeMode,
+      step: store.state.codeMode === "learner" ? store.state.substepId : null,
+      scrollAnchor: store.state.activeAnchor,
+      smooth: false,
+    });
+    if (!store.state.traceData) {
+      await loadTrace({
+        stage: store.state.stageId,
+        pick: store.state.tracePick,
+        seed: store.state.traceSeed,
+      });
+    }
+  },
+
+  async jumpToZeroGrad() {
+    await actions.closeCapsule();
+    const stage = store.getStage();
+    const zeroSym =
+      Object.keys(stage?.symbols || {}).find((k) => k.endsWith(".zero_grad")) || null;
+    const trainStep = store.getStep(stage, "train");
+    const fwdSub = trainStep?.substeps?.[0];
+    if (fwdSub) {
+      await actions.jumpToStep("train", fwdSub.id);
+    }
+    if (zeroSym) {
+      await actions.selectSymbol(zeroSym, null);
+    }
+  },
+
+  async syncProgress({ forceReload = false } = {}) {
+    try {
+      const prevRev = store.state.revision;
+      const prog = await fetchProgress();
+      store.state.progress = prog;
+      store.state.revision = prog.revision;
+      renderTopBar();
+      renderStepBarOnly();
+      if (forceReload || (prevRev && prog.revision !== prevRev)) {
+        if (store.state.capsuleId) {
+          await Promise.all([actions.reloadCode(), actions.reloadProbe()]);
+        } else {
+          await Promise.all([actions.reloadCode(), actions.reloadTrace()]);
+        }
+      }
+    } catch {
+      // silent background refresh failure
+    }
   },
 };
 
-// Wire partitioned subscriptions
-subscribe("topbar", renderTopbar);
-subscribe("axis", () => renderAxis(axisInnerEl, state, actions));
-subscribe("detail-chrome", () => renderDetail(detailPaneEl, state, actions));
-subscribe("detail-visual", () => {
-  const host = document.getElementById("detail-figure");
-  if (host) renderDetailVisual(host, state, actions);
-});
-subscribe("detail-code", () => updateDetailCode(state, actions));
+function setupKeyboard() {
+  window.addEventListener("keydown", (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
 
-// Sync button
-syncBtnEl.addEventListener("click", () => actions.syncProgress());
-
-// Silent refresh on window refocus (debounced)
-let lastFocusSync = 0;
-window.addEventListener("focus", () => {
-  const now = Date.now();
-  if (now - lastFocusSync < 2000 || !state.course) return;
-  lastFocusSync = now;
-  const prevRev = state.revision;
-  refreshProgress(true)
-    .then(() => {
-      if (prevRev && state.revision && prevRev !== state.revision && !state.activeCapsule) {
-        runTrace();
-      } else {
-        notify("detail-chrome");
+    if (e.key === "Escape") {
+      if (store.state.capsuleId) {
+        e.preventDefault();
+        actions.closeCapsule();
+      } else if (store.state.selectedSymbol) {
+        e.preventDefault();
+        actions.clearSymbol();
+      } else if (store.state.jumpStack.length > 0) {
+        e.preventDefault();
+        actions.popJumpStack();
       }
-    })
-    .catch(() => {});
-});
+      return;
+    }
 
-// Keyboard navigation
-document.addEventListener("keydown", (e) => {
-  if (!state.course) return;
-  const tag = e.target?.tagName;
-  if (tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA") return;
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if ((e.key === "r" || e.key === "R") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      actions.syncProgress({ forceReload: true });
+      return;
+    }
 
-  if (e.key === "ArrowRight") {
-    e.preventDefault();
-    actions.stepStation(1);
-  } else if (e.key === "ArrowLeft") {
-    e.preventDefault();
-    actions.stepStation(-1);
-  } else if (e.key === "Escape" && state.activeCapsule) {
-    e.preventDefault();
-    actions.closeCapsule();
-  } else if (e.key === "r" || e.key === "R") {
-    e.preventDefault();
-    actions.syncProgress();
-  }
-});
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const delta = e.key === "ArrowRight" ? 1 : -1;
+      const cap = store.getCapsule();
+      if (cap) {
+        const qs = cap.questions || [];
+        const idx = qs.findIndex((q) => q.id === store.state.capsuleQuestionId);
+        const next = qs[idx + delta];
+        if (next) {
+          e.preventDefault();
+          actions.selectCapsuleQuestion(next.id);
+        }
+        return;
+      }
 
-// Redraw SVG/Canvas when system dark/light theme changes
-const colorSchemeMq = window.matchMedia("(prefers-color-scheme: dark)");
-colorSchemeMq.addEventListener?.("change", () => {
-  if (state.course) notify("axis", "detail-visual");
-});
+      const stage = store.getStage();
+      const flat = flattenStageSubsteps(stage);
+      const curIdx = flat.findIndex(
+        (x) => x.stepId === store.state.stepId && x.substepId === store.state.substepId
+      );
+      const target = flat[curIdx + delta];
+      if (target) {
+        e.preventDefault();
+        actions.jumpToStep(target.stepId, target.substepId);
+      }
+    }
+  });
+}
 
-// Also observe programmatic data-theme changes on <html> for instant theme redraw
-const themeObserver = new MutationObserver(() => {
-  if (state.course) notify("axis", "detail-visual");
-});
-themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+async function bootstrap() {
+  initTheme();
+  setupKeyboard();
+  window.addEventListener("focus", () => actions.syncProgress({ forceReload: false }));
 
-// Bootstrap
-async function init() {
   try {
     const [course, progress] = await Promise.all([fetchCourse(), fetchProgress()]);
-    state.course = course;
-    state.progress = progress;
-    state.revision = progress.revision || null;
+    store.state.course = course;
+    store.state.progress = progress;
+    store.state.revision = progress.revision;
 
-    // Locate initial focus per spec §00 R-2 (focus first, fallback to recommended or lab02.raw)
-    const focus = progress.focus || progress.recommended || { stage: "lab02", slot: "raw" };
-    state.activeStage = course.stages.some((s) => s.id === focus.stage) ? focus.stage : "lab02";
-    state.activeSlot = course.slots.some((s) => s.id === focus.slot) ? focus.slot : "raw";
+    const params = new URLSearchParams(window.location.search);
+    const focus = progress.focus || { stage: "lab02", step: "prep", substep: "raw" };
+    const initStage = params.get("stage") || focus.stage || "lab02";
+    const initStep = params.get("step") || focus.step || "prep";
+    const initSub = params.get("substep") || focus.substep || null;
+    const initCapsule = params.get("capsule");
+    const initQ = params.get("q");
+    const initSym = params.get("sym");
 
-    const saved = state.stagePicks[state.activeStage] || {
-      pick: defaultPickForStage(state.activeStage),
-      seed: 42,
-    };
-    state.pick = { ...saved.pick };
-    state.seed = saved.seed;
+    await actions.selectStage(initStage, initStep, initSub);
 
-    notify("topbar", "axis", "detail-chrome");
-    runTrace();
+    if (initCapsule) {
+      await actions.openCapsule(initCapsule, initQ);
+    } else if (initSym) {
+      await actions.selectSymbol(initSym, null);
+    }
   } catch (err) {
-    abortInFlightTrace();
+    inspectorEl.replaceChildren();
     const box = document.createElement("div");
     box.className = "state-box";
-    const strong = document.createElement("strong");
-    strong.textContent = "教学台暂时无法加载课程数据";
-    const p = document.createElement("div");
-    p.textContent = err?.message || "请确认本地服务正在运行后刷新页面。";
-    box.appendChild(strong);
-    box.appendChild(p);
-    detailPaneEl.replaceChildren(box);
+    box.textContent = err?.message || "初始化失败，请确认本地教学服务正在运行。";
+    inspectorEl.appendChild(box);
   }
 }
 
-init();
+bootstrap();

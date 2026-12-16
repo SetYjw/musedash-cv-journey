@@ -1,5 +1,5 @@
 /**
- * Registry mapping all 12 L3_view.kind values to their view renderers.
+ * Registry mapping all 10 trace visualization kinds + 3 capsule renderers.
  */
 
 import { mountImageRaw } from "./image_raw.js";
@@ -12,7 +12,9 @@ import { mountLossScalar } from "./loss_scalar.js";
 import { mountGradPanel } from "./grad_panel.js";
 import { mountParamDelta } from "./param_delta.js";
 import { mountEvalBranch } from "./eval_branch.js";
-import { mountProbeView } from "./probe_view.js";
+import { mountCapsuleLayout } from "./capsule_layout.js";
+import { mountCapsuleAutograd } from "./capsule_autograd.js";
+import { mountCapsuleLive } from "./capsule_live.js";
 
 export const VIEW_REGISTRY = {
   image_raw: mountImageRaw,
@@ -26,7 +28,9 @@ export const VIEW_REGISTRY = {
   grad_panel: mountGradPanel,
   param_delta: mountParamDelta,
   eval_branch: mountEvalBranch,
-  probe_view: mountProbeView,
+  capsule_layout: mountCapsuleLayout,
+  capsule_autograd: mountCapsuleAutograd,
+  capsule_live: mountCapsuleLive,
 };
 
 export function mountView(kind, host, context) {

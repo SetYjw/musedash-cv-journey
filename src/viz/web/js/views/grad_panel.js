@@ -64,9 +64,6 @@ export function mountGradPanel(host, { trace }) {
 
   const resetReadout = () => {
     readout.replaceChildren();
-    readout.appendChild(document.createTextNode("悬停上方各层条形图看梯度范数，悬停下方热力图看 "));
-    readout.appendChild(elText("code", first?.slice_label || "grad[row, col]"));
-    readout.appendChild(document.createTextNode(" 精确值。"));
   };
   resetReadout();
   legend.appendChild(readout);

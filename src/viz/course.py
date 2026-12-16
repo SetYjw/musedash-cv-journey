@@ -598,7 +598,7 @@ def _symbols(stage):
             prefix = key.split(".")[0]
             dest = prefix + (".tr_loss" if stage == "lab03" else ".total_loss")
             card["to_links"] = [dict(anchor=prefix+".backward", symbol=key, why="沿计算图求参数梯度"),
-                                dict(anchor=dest, symbol=dest, why="按本批张数累计损失")]
+                                dict(anchor=dest+"+=", symbol=dest, why="按本批张数累计损失")]
     return cards
 
 

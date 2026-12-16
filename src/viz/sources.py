@@ -97,6 +97,12 @@ class Index(ast.NodeVisitor):
             anchor = node if isinstance(node, ast.arg) else self.stmt
             self.anchors[key] = self.span(anchor)
 
+    def visit_AugAssign(self, node):
+        # 「x += …」单独成锚点，供「到哪去」指向累加的那一行。
+        if isinstance(node.target, ast.Name):
+            self.anchors.setdefault(f"{self.scope}.{node.target.id}+=", self.span(node))
+        self.generic_visit(node)
+
     def visit_ClassDef(self, node):
         self.add(node, node.name, "class", self.doc, True)
         old, self.owner = self.owner, node.name
@@ -335,7 +341,7 @@ def _code(root, stage, doc, mode, step, rev):
     if file.endswith(".ipynb") and target.split(".")[0] in idx.ambiguous:
         return result
     symbols = unit["symbols"]
-    anchors = {k:v for k,v in idx.anchors.items() if k in symbols}
+    anchors = {k:v for k,v in idx.anchors.items() if k in symbols or k.endswith("+=")}
     items = [o for o in idx.items if o["symbol"] in symbols]
     if file.endswith(".ipynb") and target not in anchors:
         if target == "main.val_acc" and "main.epoch" in anchors:

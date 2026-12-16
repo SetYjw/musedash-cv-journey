@@ -4,28 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Muse Dash 教学台</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='7' width='18' height='3.5' rx='1.75' fill='%231d2126'/%3E%3Crect x='9' y='13.5' width='12' height='3.5' rx='1.75' fill='%231d2126'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <header class="topbar" id="topbar">
-    <div class="topbar-inner">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true"><i></i><i></i></div>
-        <span>Muse Dash 教学台</span>
-      </div>
-      <nav class="stages" id="stage-nav" aria-label="学习阶段"></nav>
-      <div class="top-progress" id="top-progress"></div>
-      <button class="sync" id="sync-btn" type="button">同步进度</button>
-    </div>
-  </header>
-
-  <section class="axis" id="axis-bar" aria-label="训练主轴">
-    <div class="axis-inner" id="axis-inner"></div>
-  </section>
-
-  <main class="detail" id="detail-pane" aria-live="polite"></main>
-
+  <div class="app-shell">
+    <header id="top-bar" class="top-bar" aria-label="阶段与学习进度"></header>
+    <nav id="step-bar" class="step-bar" aria-label="训练步骤导航"></nav>
+    <main id="workspace" class="workspace">
+      <section id="code-pane" class="sheet" aria-label="代码阅读区"></section>
+      <aside id="inspector" class="insp" aria-label="检查器"></aside>
+    </main>
+  </div>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

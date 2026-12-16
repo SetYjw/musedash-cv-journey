@@ -1,125 +1,110 @@
 /**
- * Single frontend state store with partitioned subscriptions.
+ * V4 reactive state store.
  */
 
-const DEFAULT_LAYERS = () => ({
-  L1: true,
-  L2: true,
-  L3: true,
-  L4: false,
-  L5: false,
-  L6: false,
-});
+export function createStore() {
+  const state = {
+    course: null,
+    progress: null,
+    revision: null,
 
-export function defaultPickForStage(stageId) {
-  return { by: "class", value: stageId === "lab02" ? 9 : 0 };
-}
+    stageId: "lab02",
+    stepId: "prep",
+    substepId: "raw",
+    docId: "main",
 
-export const state = {
-  course: null,
-  progress: null,
-  revision: null,
+    codeMode: "reference", // "reference" | "learner"
+    readMode: "read", // "read" | "recite"
+    reciteLevel: "key", // "key" | "outline"
+    revealedMasks: new Set(),
+    checkedItems: new Set(),
+    showDiff: false,
 
-  activeStage: "lab02",
-  activeSlot: "raw",
-  activeCapsule: null,
-  activeCapsuleNode: null,
+    selectedSymbol: null,
+    activeAnchor: null,
+    highlightLines: null, // number[] (1-based relative to codeData.text) for capsule step sync
+    jumpStack: [], // { docId, line, symbol }
 
-  pick: defaultPickForStage("lab02"),
-  seed: 42,
-  stagePicks: {
-    lab02: { pick: defaultPickForStage("lab02"), seed: 42 },
-    lab03: { pick: defaultPickForStage("lab03"), seed: 42 },
-    v1: { pick: defaultPickForStage("v1"), seed: 42 },
-  },
+    codeData: null,
+    codeLoading: false,
+    codeError: null,
 
-  traceStatus: "idle",
-  trace: null,
-  traceError: null,
-  traceSeq: 0,
+    traceData: null,
+    traceLoading: false,
+    traceError: null,
+    tracePick: { by: "class", value: 9 },
+    traceSeed: 42,
 
-  openLayers: DEFAULT_LAYERS(),
-  codeShowSolution: false,
+    capsuleId: null, // null | "lab01" | "live"
+    capsuleQuestionId: null,
+    probeData: null,
+    probeLoading: false,
+    probeError: null,
+    savedSnapshot: null,
 
-  snippets: Object.create(null),
-  probes: Object.create(null),
-  syncing: false,
-};
+    theme: "auto", // "auto" | "light" | "dark"
+  };
 
-const listeners = new Map();
+  const listeners = new Set();
 
-export function subscribe(channel, fn) {
-  if (!listeners.has(channel)) listeners.set(channel, new Set());
-  listeners.get(channel).add(fn);
-  return () => listeners.get(channel)?.delete(fn);
-}
+  function getStage(id = state.stageId) {
+    return state.course?.stages?.find((s) => s.id === id) || null;
+  }
 
-export function notify(...channels) {
-  const seen = new Set();
-  for (const ch of channels) {
-    const set = listeners.get(ch);
-    if (!set) continue;
-    for (const fn of set) {
-      if (!seen.has(fn)) {
-        seen.add(fn);
-        fn(state);
-      }
+  function getStep(stage = getStage(), id = state.stepId) {
+    return stage?.steps?.find((s) => s.id === id) || stage?.steps?.[0] || null;
+  }
+
+  function getSubstep(step = getStep(), id = state.substepId) {
+    return (
+      step?.substeps?.find((s) => s.id === id) ||
+      step?.substeps?.find((s) => s.id === step?.default_substep) ||
+      step?.substeps?.[0] ||
+      null
+    );
+  }
+
+  function getCapsule(id = state.capsuleId) {
+    if (!id) return null;
+    return state.course?.capsules?.find((c) => c.id === id) || null;
+  }
+
+  function getCapsuleQuestion(capsule = getCapsule(), id = state.capsuleQuestionId) {
+    if (!capsule) return null;
+    return capsule.questions?.find((q) => q.id === id) || capsule.questions?.[0] || null;
+  }
+
+  function defaultPickForStage(stageId) {
+    if (stageId === "lab02") return { by: "class", value: 9 };
+    return { by: "index", value: 0 };
+  }
+
+  function notify(reason = "update") {
+    for (const fn of listeners) {
+      fn(state, reason);
     }
   }
-}
 
-export function resetFolds() {
-  state.openLayers = DEFAULT_LAYERS();
-  state.codeShowSolution = false;
-}
-
-export function clearRevisionCaches() {
-  state.snippets = Object.create(null);
-  state.probes = Object.create(null);
-}
-
-export function getActiveStageObj() {
-  return state.course?.stages?.find((s) => s.id === state.activeStage) ?? null;
-}
-
-export function getActiveBinding() {
-  const stage = getActiveStageObj();
-  return stage?.bindings?.[state.activeSlot] ?? null;
-}
-
-export function getActiveCapsuleObj() {
-  if (!state.activeCapsule) return null;
-  return state.course?.capsules?.find((c) => c.id === state.activeCapsule) ?? null;
-}
-
-export function getOrderedCapsuleNodes(capsuleId = state.activeCapsule) {
-  const cap = state.course?.capsules?.find((c) => c.id === capsuleId);
-  if (!cap) return [];
-  return cap.tracks.flatMap((t) => t.nodes);
-}
-
-export function getActiveCapsuleNodeObj() {
-  if (!state.activeCapsule) return null;
-  const nodes = getOrderedCapsuleNodes(state.activeCapsule);
-  return nodes.find((n) => n.node_id === state.activeCapsuleNode) ?? nodes[0] ?? null;
-}
-
-export function getActiveNode() {
-  return state.activeCapsule ? getActiveCapsuleNodeObj() : getActiveBinding();
-}
-
-export function getNodeStatus(node) {
-  if (!state.progress || !node) return "ready";
-  if (state.activeCapsule) {
-    return state.progress.capsule_status?.[state.activeCapsule]?.nodes?.[node.node_id] ?? "ready";
+  function update(patch, reason = "update") {
+    Object.assign(state, patch);
+    notify(reason);
   }
-  return state.progress.slot_status?.[state.activeStage]?.[state.activeSlot] ?? "ready";
-}
 
-export function getNodeResidualPlaceholders(node) {
-  const list = state.progress?.residual_placeholders;
-  if (!Array.isArray(list) || !list.length || !node) return [];
-  // 只按任务匹配：没有学习任务的节点（如原图）即使指向同一个 notebook，也不该继承别处的残留行。
-  const taskSet = new Set(node.progress_ids || []);
-  return list.filter((item) => item.task_id && taskSet.has(item.task_id));
+  function subscribe(fn) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  return {
+    state,
+    getStage,
+    getStep,
+    getSubstep,
+    getCapsule,
+    getCapsuleQuestion,
+    defaultPickForStage,
+    update,
+    notify,
+    subscribe,
+  };
 }

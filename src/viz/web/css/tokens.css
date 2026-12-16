@@ -1,15 +1,16 @@
+/* V4 Design Tokens — aligned with docs/viz-v4/visual-spec.md */
 :root {
-  --bg: #f3f4f6;
-  --surface: #ffffff;
-  --ink: #1d2126;
-  --ink-2: #4b535c;
-  --muted: #7d8590;
-  --line: #d9dde2;
-  --line-soft: #e8ebee;
-  --provided: #b4bac2;
-  --pixel-frame: #1d2126;
+  --page: #e8ecf0;
+  --sheet: #fafbfc;
+  --ink: #17202b;
+  --ink-2: #4a5563;
+  --muted: #7a8593;
+  --rule: #d3d9e0;
+  --rule-soft: #e4e8ed;
+  --wash: #dfe6ee;
+  --wash-strong: #cfd9e5;
 
-  /* 语义维度色：全站唯一彩色来源（仅用于 B / C / H / W / K 及梯度热力图蓝负橙正） */
+  /* 语义维度色：全站唯一彩色来源（仅用于 B / C / H / W / K 及首层梯度热力图蓝负橙正） */
   --dim-b: #7457d1;
   --dim-c: #0b8f80;
   --dim-h: #2c68d6;
@@ -17,59 +18,59 @@
   --dim-k: #c23a76;
 
   /* 离线系统字体栈 */
-  --font-ui: "HarmonyOS Sans SC", "Microsoft YaHei UI", "PingFang SC", "Segoe UI Variable Text", system-ui, sans-serif;
-  --font-code: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+  --ui: "HarmonyOS Sans SC", "Microsoft YaHei UI", "PingFang SC", "Segoe UI Variable Text", system-ui, sans-serif;
+  --code: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
 
-  /* 3 级字号 + 主轴站名 */
-  --fs-title: 22px;
-  --fs-layer: 15px;
-  --fs-body: 14px;
-  --fs-axis: 13px;
+  /* 复用 V3 数值视图的兼容别名 */
+  --bg: var(--page);
+  --surface: var(--sheet);
+  --line: var(--rule);
+  --line-soft: var(--rule-soft);
+  --pixel-frame: var(--ink);
+  --font-ui: var(--ui);
+  --font-code: var(--code);
 
-  /* 间距比例尺 */
-  --s1: 4px;
-  --s2: 8px;
-  --s3: 12px;
-  --s4: 16px;
-  --s5: 24px;
-  --s6: 32px;
-  --s7: 48px;
+  color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #14171b;
-    --surface: #1b1f24;
-    --ink: #e7e9ec;
-    --ink-2: #b3bac3;
-    --muted: #8a929c;
-    --line: #2f353d;
-    --line-soft: #252a31;
-    --provided: #4d545d;
-    --pixel-frame: #e7e9ec;
+    --page: #11151a;
+    --sheet: #171c22;
+    --ink: #e3e8ee;
+    --ink-2: #aab3be;
+    --muted: #7f8995;
+    --rule: #2a323b;
+    --rule-soft: #212830;
+    --wash: #1f2831;
+    --wash-strong: #2a3643;
 
     --dim-b: #a48ff2;
     --dim-c: #35c6b3;
     --dim-h: #6c9ef6;
     --dim-w: #f0a052;
     --dim-k: #ee77aa;
+
+    color-scheme: dark;
   }
 }
 
 :root[data-theme="dark"] {
-  --bg: #14171b;
-  --surface: #1b1f24;
-  --ink: #e7e9ec;
-  --ink-2: #b3bac3;
-  --muted: #8a929c;
-  --line: #2f353d;
-  --line-soft: #252a31;
-  --provided: #4d545d;
-  --pixel-frame: #e7e9ec;
+  --page: #11151a;
+  --sheet: #171c22;
+  --ink: #e3e8ee;
+  --ink-2: #aab3be;
+  --muted: #7f8995;
+  --rule: #2a323b;
+  --rule-soft: #212830;
+  --wash: #1f2831;
+  --wash-strong: #2a3643;
 
   --dim-b: #a48ff2;
   --dim-c: #35c6b3;
   --dim-h: #6c9ef6;
   --dim-w: #f0a052;
   --dim-k: #ee77aa;
+
+  color-scheme: dark;
 }

@@ -1,6 +1,5 @@
 /**
- * HTTP API client with AbortController cancellation and structured errors.
- * Routes follow spec §00 R-4 (no /v3 prefix).
+ * V4 HTTP API client with AbortController cancellation and structured errors.
  */
 
 export class ApiClientError extends Error {
@@ -14,11 +13,27 @@ export class ApiClientError extends Error {
 }
 
 let traceController = null;
+let codeController = null;
+let probeController = null;
 
 export function abortInFlightTrace() {
   if (traceController) {
     traceController.abort();
     traceController = null;
+  }
+}
+
+export function abortInFlightCode() {
+  if (codeController) {
+    codeController.abort();
+    codeController = null;
+  }
+}
+
+export function abortInFlightProbe() {
+  if (probeController) {
+    probeController.abort();
+    probeController = null;
   }
 }
 
@@ -55,6 +70,23 @@ export function fetchProgress() {
   return requestJson("/api/progress");
 }
 
+export function fetchCode({ stage, doc, mode = "reference", step = null, revision = null }) {
+  abortInFlightCode();
+  const controller = new AbortController();
+  codeController = controller;
+
+  const params = new URLSearchParams({ stage, doc });
+  if (mode && mode !== "reference") params.set("mode", mode);
+  if (step) params.set("step", step);
+  if (revision) params.set("revision", revision);
+
+  return requestJson(`/api/code?${params.toString()}`, {
+    signal: controller.signal,
+  }).finally(() => {
+    if (codeController === controller) codeController = null;
+  });
+}
+
 export function fetchTrace({ stage, pick, seed, revision }) {
   abortInFlightTrace();
   const controller = new AbortController();
@@ -73,17 +105,20 @@ export function fetchTrace({ stage, pick, seed, revision }) {
   });
 }
 
-export function fetchSnippet({ ref, revision, signal }) {
-  const params = new URLSearchParams({ ref });
-  if (revision) params.set("revision", revision);
-  return requestJson(`/api/snippet?${params.toString()}`, { signal });
-}
+export function fetchProbe({ probe_id, revision = null }) {
+  abortInFlightProbe();
+  const controller = new AbortController();
+  probeController = controller;
 
-export function fetchProbe({ probe_id, mode = "auto", signal }) {
+  const body = { probe_id };
+  if (revision) body.revision = revision;
+
   return requestJson("/api/probe", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ probe_id, mode }),
-    signal,
+    body: JSON.stringify(body),
+    signal: controller.signal,
+  }).finally(() => {
+    if (probeController === controller) probeController = null;
   });
 }

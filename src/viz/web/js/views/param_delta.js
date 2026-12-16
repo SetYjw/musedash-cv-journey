@@ -37,7 +37,7 @@ export function mountParamDelta(host, { trace }) {
         )
       );
     } else {
-      readout.appendChild(document.createTextNode("悬停下方各层更新量条形图查看 ΔW 与相对变化。"));
+      readout.appendChild(document.createTextNode(""));
     }
   };
   resetReadout();

@@ -88,7 +88,7 @@ export function mountTransformCompare(host, { node, trace }) {
 
   const resetReadout = () => {
     readout.replaceChildren(
-      document.createTextNode("在左图或右图上移动鼠标，对比同一像素在 uint8 → [0, 1] → 标准化后的数值。")
+      document.createTextNode("")
     );
   };
   resetReadout();

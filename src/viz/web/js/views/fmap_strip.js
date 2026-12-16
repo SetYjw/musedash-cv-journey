@@ -26,7 +26,7 @@ export function mountFmapStrip(host, { node, trace }) {
 
   const resetReadout = () => {
     readout.replaceChildren(
-      document.createTextNode("悬停任意通道特征图或下方池化条，查看该级形状与激活统计。")
+      document.createTextNode("")
     );
   };
   resetReadout();

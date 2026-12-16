@@ -17,8 +17,8 @@ function renderReadoutDefault(readout, channels) {
   readout.replaceChildren(
     document.createTextNode(
       channels === 1
-        ? "把鼠标移到图上，查看每个像素的坐标和亮度值（0–255）。"
-        : "把鼠标移到图上，查看每个像素的坐标和 RGB 三通道原始值（0–255）。"
+        ? ""
+        : ""
     )
   );
 }
@@ -65,7 +65,7 @@ export function mountImageRaw(host, { node, trace }) {
 
   const captionText =
     sample != null
-      ? `训练集第 ${sample.index} 张 · 标签 ${sample.label}（${sample.label_name}）`
+      ? `训练集第 ${sample.index} 张，类别：${sample.label_name}`
       : node.L3_view?.caption || "";
 
   const { main, legend, readout, caption } = createFigureShell(host, captionText);
@@ -201,7 +201,7 @@ export function mountImageRaw(host, { node, trace }) {
     meta.className = "ds-meta";
     meta.appendChild(document.createTextNode(`train_ds[${ds.index}] → (图, `));
     meta.appendChild(elText("span", String(ds.label), "d-k"));
-    meta.appendChild(document.createTextNode(` · ${ds.label_name})`));
+    meta.appendChild(document.createTextNode(`，${ds.label_name})`));
     main.appendChild(meta);
 
     if (Array.isArray(ds.class_names) && ds.class_names.length > 0) {
