@@ -1,22 +1,23 @@
-"""保存后的学习进度、文件版本与注册表片段。"""
+"""保存后的学习进度、文件版本与数据状态。"""
 
-import ast
 from datetime import datetime, timezone
 from functools import lru_cache
 from hashlib import sha256
-import json
-from textwrap import dedent
 from pathlib import Path
 
 import yaml
 
-from .course import COURSE, SNIPPET_REGISTRY, STAGES
-from .scanner import _symbol, _values, prune_unreachable, scan_progress
+from .course import LAB01, LAB02, LAB03, STAGES
+from .scanner import scan_progress
+from .sources import FILES as DOCUMENTS, V1_FILES, checked
 
 CONFIG = "configs/v1_train.yaml"
 IDX = tuple(f"{split}-{name}-ubyte" for split in ("train","t10k") for name in ("images-idx3","labels-idx1"))
 CIFAR = "labs/_lab_data/cifar-10-batches-py"
-FILES = sorted({v[0] for v in SNIPPET_REGISTRY.values()} | {CONFIG})
+FILES = sorted({file for docs in DOCUMENTS.values() for file in docs.values()} |
+               {"src/" + path for path in V1_FILES.values()} |
+               {CONFIG, LAB01, LAB02, LAB03, "src/interfaces.py"} |
+               {"solutions/" + file.removesuffix(".ipynb") + "_solution.ipynb" for file in (LAB01, LAB02, LAB03)})
 
 
 class ApiError(Exception):
@@ -45,7 +46,7 @@ def _config(path, version):
 
 
 def v1_config(root):
-    cfg = _config(root/CONFIG, stamp(root/CONFIG))
+    cfg = _config(checked(root, CONFIG), stamp(root/CONFIG))
     dirs = []
     for split in ("train","val"):
         path = (root/cfg.get("data",{}).get(split+"_dir", "data/dataset/"+split)).resolve()
@@ -55,40 +56,45 @@ def v1_config(root):
     return cfg, dirs
 
 
+def data_base(root, base):
+    # 只接受本仓库主工作树共享的只读数据联接，子目录仍逐项校验。
+    path = root / base
+    resolved = path.resolve()
+    if resolved != path:
+        git = root / ".git"
+        if git.is_file() and not git.is_symlink():
+            gitdir = Path(git.read_text("utf8").strip().removeprefix("gitdir: "))
+            if gitdir.parent.name == "worktrees" and resolved == gitdir.parents[2] / base:
+                return resolved
+        raise ApiError(403, "forbidden_path", "数据目录超出项目范围。")
+    return path
+
+
 def fashion_files(root):
     for base in ("labs/_lab_data","_lab_data"):
-        folder = root/base/"FashionMNIST/raw"
+        folder = checked(data_base(root, base), "FashionMNIST/raw")
         files = [folder/name if (folder/name).is_file() else folder/(name+".gz") for name in IDX]
         if all(f.is_file() for f in files):
-            return files
+            return [checked(folder, f.name) for f in files]
     return []
 
 
-@lru_cache(8)
-def _paths(root, config_version):
-    paths = [root/f for f in FILES]
-    try:
-        paths.extend(v1_config(root)[1])
-    except ApiError:
-        pass
-    return paths
-
-
 def revision(root):
-    paths = _paths(root, stamp(root/CONFIG))
+    paths = [checked(root, file) for file in FILES]
+    paths.extend(v1_config(root)[1])
     items = [(str(p.relative_to(root)),stamp(p)) for p in paths]
-    for base in ("labs/_lab_data","_lab_data"):
-        folder = root/base/"FashionMNIST/raw"
-        if folder.is_dir():
-            for name in IDX:
-                info = stamp(folder/name)
-                items.append((base,name,info or ("gz",stamp(folder/(name+".gz")))))
-    if (root/CIFAR).is_dir():
-        for name in ("", "batches.meta","test_batch",*(f"data_batch_{i}" for i in range(1,6))):
-            items.append((name,stamp(root/CIFAR/name)))
+    for base in ("labs/_lab_data", "_lab_data"):
+        folder = checked(data_base(root, base), "FashionMNIST/raw")
+        items.append((base, stamp(folder)))
+        for name in IDX:
+            for suffix in ("", ".gz"):
+                items.append(stamp(checked(folder, name + suffix)))
+    folder = checked(data_base(root, "labs/_lab_data"), "cifar-10-batches-py")
+    for name in ("", "batches.meta","test_batch",*(f"data_batch_{i}" for i in range(1,6))):
+        items.append(stamp(checked(folder, name)))
     for folder in paths[len(FILES):]:
-        if folder.is_dir():
-            items.extend((name,stamp(folder/name)) for name in STAGES[2]["classes"])
+        for name in STAGES[2]["classes"]:
+            items.append(stamp(checked(folder, name)))
     return sha256(repr(items).encode()).hexdigest()[:12]
 
 
@@ -111,15 +117,16 @@ def data_status(root):
     cifar = (root/CIFAR).is_dir()
     _, folders = v1_config(root)
     counts = [sum(1 for name in STAGES[2]["classes"] for p in (folder/name).glob("*")
-                  if p.suffix.lower() in {".png",".jpg",".jpeg",".bmp",".webp"} and p.is_file()) for folder in folders]
+                  if checked(folder, p.relative_to(folder)).suffix.lower() in {".png",".jpg",".jpeg",".bmp",".webp"} and p.is_file()) for folder in folders]
     game = all(counts)
     return {
-        "lab02":dict(mode="real",available=fashion,batches=94,
+        "lab02":dict(mode="real",available=fashion,batches=94,last_batch_size=48,
                      note="本地 Fashion-MNIST（6000 训练 / 1000 验证）" if fashion else "请补齐本地 Fashion-MNIST 文件。"),
-        "lab03":dict(mode="real" if cifar else "synthetic",available=cifar,batches=125,
-                     note="本地 CIFAR-10" if cifar else "示意图形，非真实 CIFAR-10 照片"),
+        "lab03":dict(mode="real" if cifar else "synthetic",available=cifar,batches=125,last_batch_size=64,
+                     note="本地 CIFAR-10" if cifar else "用模拟图片看形状（未找到本地 CIFAR-10）"),
         "v1":dict(mode="real" if game else "synthetic",available=game,batches=(counts[0]+63)//64 if game else None,
-                  note="本地判定窗切片" if game else "尚未采集完整数据，当前使用合成示意切片"),
+                  last_batch_size=(counts[0] % 64 or 64) if game else None,
+                  note="本地判定窗切片" if game else "用模拟图片看形状（尚未采集完整的实机切片）"),
     }
 
 
@@ -131,86 +138,31 @@ def get_progress(project_root):
     def status(node):
         return _merge(tasks[t]["status"] for t in node["progress_ids"])
 
-    slots, summary, capsules = {}, {}, {}
+    steps, summary = {}, {}
     focus = last = next_task = None
     for stage in STAGES:
         key = stage["id"]
-        slots[key] = {k:status(n) for k,n in stage["bindings"].items()}
-        states = [tasks[t]["status"] for t in stage["task_ids"] if tasks[t]["status"]!="ready"]
+        steps[key] = {st["id"]: status(st) for st in stage["steps"]}
+        ids = {task for st in stage["steps"] for task in st["progress_ids"]}
+        states = [tasks[t]["status"] for t in ids if tasks[t]["status"] != "ready"]
         done, total = states.count("completed"), len(states)
-        summary[key] = dict(done=done,total=total,status=_merge(states),label=f"{stage['short_label']} · {done}/{total}")
+        summary[key] = dict(done=done, total=total, status=_merge(states),
+                            label=f"{stage['short_label']} · {done}/{total}")
         if "in_progress" in states and not focus:
             focus = key
         if done:
             last = key
-        if not next_task:
-            slot = next((s for s,v in slots[key].items() if v in ("upcoming","in_progress")),None)
-            # §00 R-2 指定 Lab03 入门先看仓库提供的增强，不把它计作学习任务。
-            if key=="lab03" and slot=="forward" and _merge(states)=="upcoming":
-                slot = "transform"
-            if slot:
-                next_task = dict(stage=key,slot=slot)
-    for capsule in COURSE["capsules"]:
-        nodes = {n["node_id"]:status(n) for t in capsule["tracks"] for n in t["nodes"]}
-        capsules[capsule["id"]] = dict(nodes=nodes, overall=_merge(nodes.values()))
+        if next_task is None and done < total:
+            st = next(st for st in stage["steps"] if status(st) in ("upcoming", "in_progress"))
+            sub = st["default_substep"]
+            label = st["short"]
+            if key == "lab03" and _merge(states) == "upcoming":
+                st = stage["steps"][0]
+                sub, label = "transform", "图像变换"
+            next_task = dict(stage=key, step=st["id"], substep=sub,
+                             label=f"继续 {stage['short_label']} · {label}")
     warning = tasks["dataloader_batch"]["note"]
-    return dict(schema_version=3,revision=rev,scanned_at=datetime.now(timezone.utc).isoformat(),
-                tasks=tasks,slot_status=slots,stage_summary=summary,capsule_status=capsules,
-                data_status=data_status(root),warnings={"lab02.batch":warning if "shuffle=True" in warning else None},
-                focus=dict(stage=focus or last or "lab02",slot="raw"),next_task=next_task,
-                residual_placeholders=scan["residual_placeholders"])
-
-
-def get_snippet(root, ref, requested=None):
-    rev = check_revision(root, requested)
-    if ref not in SNIPPET_REGISTRY:
-        raise ApiError(404,"not_found","没有注册这个代码片段。")
-    file, symbol, cell = SNIPPET_REGISTRY[ref]
-    path = (root/file).resolve()
-    if not path.is_relative_to(root/file.split("/")[0]):
-        raise ApiError(403,"forbidden_path","代码文件超出允许的目录。")
-    try:
-        source = path.read_text(encoding="utf-8-sig")
-        start = 1
-        if cell:
-            cells = json.loads(source)["cells"]
-            for number, item in reversed(list(enumerate(cells,1))):
-                if item.get("cell_type") != "code":
-                    continue
-                code = "".join(item["source"])
-                try:
-                    tree = ast.parse(code)
-                except SyntaxError:
-                    if number == cell:
-                        source = code
-                        break
-                    continue
-                if _symbol(tree,symbol) or symbol in _values(tree.body):
-                    source, cell = code, number
-                    break
-            else:
-                raise ValueError
-        else:
-            tree = ast.parse(source)
-            node = _symbol(tree,symbol)
-            if node is None:
-                raise ValueError
-            start = min([node.lineno]+[d.lineno for d in node.decorator_list])
-            end = _symbol(tree,"build_eval_transform").end_lineno if file.endswith("/transforms.py") else node.end_lineno
-            if symbol=="run_training":
-                loader = next(n for n in ast.walk(node) if isinstance(n,ast.Assign) and
-                              any(isinstance(t,ast.Name) and t.id=="train_loader" for t in n.targets))
-                start,end = loader.lineno,loader.end_lineno
-            source = "\n".join(source.splitlines()[start-1:end])
-    except (OSError,ValueError,KeyError,TypeError,AttributeError,SyntaxError,StopIteration):
-        raise ApiError(404,"not_found","未能读取指定代码片段。") from None
-    lines = source.splitlines()
-    try:
-        stubs = prune_unreachable(ast.parse(source if cell else dedent(source)))
-    except SyntaxError:
-        stubs = []
-    check_revision(root,rev)
-    return dict(schema_version=3,ref=ref,revision=rev,file=file,symbol=symbol,cell=cell,
-                kind="notebook_cell" if cell else "python_symbol",start_line=start,end_line=start+len(lines)-1,
-                todo_lines=[i for i,l in enumerate(lines,1) if "TODO" in l or "NotImplementedError" in l],
-                content=source,has_unreachable_stub=bool(stubs))
+    return dict(schema_version=4, revision=rev, scanned_at=datetime.now(timezone.utc).isoformat(),
+                tasks=tasks, step_status=steps, stage_summary=summary, data_status=data_status(root),
+                warnings={"lab02.prep": warning if "shuffle=True" in warning else None},
+                focus=dict(stage=focus or last or "lab02", step="prep", substep="raw"), next_task=next_task)

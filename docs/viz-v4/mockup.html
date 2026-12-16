@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>教学台 V4 样稿</title>
+<style>
+:root {
+  --page: #e8ecf0;
+  --sheet: #fafbfc;
+  --ink: #17202b;
+  --ink-2: #4a5563;
+  --muted: #7a8593;
+  --rule: #d3d9e0;
+  --rule-soft: #e4e8ed;
+  --wash: #dfe6ee;
+  --wash-strong: #cfd9e5;
+  --dim-b: #7457d1; --dim-c: #0b8f80; --dim-h: #2c68d6; --dim-w: #cf6a12; --dim-k: #c23a76;
+  --ui: "HarmonyOS Sans SC", "Microsoft YaHei UI", "PingFang SC", "Segoe UI Variable Text", system-ui, sans-serif;
+  --code: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --page: #11151a;
+  --sheet: #171c22;
+  --ink: #e3e8ee;
+  --ink-2: #aab3be;
+  --muted: #7f8995;
+  --rule: #2a323b;
+  --rule-soft: #212830;
+  --wash: #1f2831;
+  --wash-strong: #2a3643;
+  --dim-b: #a48ff2; --dim-c: #35c6b3; --dim-h: #6c9ef6; --dim-w: #f0a052; --dim-k: #ee77aa;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: #c9ced5; font-family: var(--ui); color: var(--ink); padding: 24px 16px 64px; }
+:root[data-theme="dark"] body { background: #070809; }
+.review { max-width: 960px; margin: 0 auto 12px; display: flex; justify-content: space-between; align-items: baseline; color: #3b4450; font-size: 13px; }
+:root[data-theme="dark"] .review { color: #8b95a1; }
+.review button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer; }
+.label { max-width: 960px; margin: 28px auto 8px; font-size: 13px; color: #3b4450; }
+:root[data-theme="dark"] .label { color: #8b95a1; }
+
+/* ---------- frame = one 960×720 viewport ---------- */
+.frame { width: 960px; height: 720px; margin: 0 auto; background: var(--page); display: grid; grid-template-rows: 48px 60px 1fr; overflow: hidden; border-radius: 4px; box-shadow: 0 1px 0 rgba(0,0,0,.08); }
+
+.top { display: flex; align-items: center; gap: 20px; padding: 0 20px; }
+.brand { font-size: 15px; font-weight: 600; letter-spacing: .02em; }
+.stages { display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: var(--rule-soft); }
+.stages span { font-size: 13px; padding: 4px 12px; border-radius: 6px; color: var(--ink-2); }
+.stages .on { background: var(--sheet); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--rule); }
+.top .spacer { flex: 1; }
+.top .progress { font-size: 13px; color: var(--muted); }
+.top .next { font-size: 13px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--rule); }
+
+.steps { padding: 0 20px; }
+.steps svg { display: block; width: 100%; height: 60px; }
+
+.split { display: grid; grid-template-columns: 540px 1fr; gap: 24px; padding: 0 20px 16px; min-height: 0; }
+
+/* ---------- code sheet (the only raised surface) ---------- */
+.sheet { background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; display: grid; grid-template-rows: 40px 1fr; min-height: 0; overflow: hidden; }
+.bar { display: flex; align-items: center; gap: 12px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--rule-soft); font-size: 12.5px; color: var(--ink-2); }
+.bar .file { font-family: var(--code); font-size: 12.5px; color: var(--ink); }
+.bar .spacer { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.seg span { padding: 2px 9px; font-size: 12px; color: var(--muted); }
+.seg .on { background: var(--wash); color: var(--ink); font-weight: 600; }
+.code { overflow: hidden; padding: 6px 0 12px; font-family: var(--code); font-size: 13px; line-height: 22px; position: relative; }
+.ln { display: grid; grid-template-columns: 40px 18px 1fr; white-space: pre; }
+.ln .no { text-align: right; color: var(--muted); opacity: .75; font-size: 12px; padding-right: 2px; }
+.ln .gut { position: relative; }
+.ln.anchor { background: var(--wash); }
+.ln.anchor .no { color: var(--ink); opacity: 1; font-weight: 600; }
+.ln.faded { opacity: .38; }
+.sec { display: flex; align-items: center; gap: 10px; padding: 10px 16px 4px 58px; font-family: var(--ui); font-size: 12.5px; color: var(--muted); }
+.sec::after { content: ""; flex: 1; height: 1px; background: var(--rule-soft); }
+.kw { font-weight: 600; }
+.cm { color: var(--muted); font-style: italic; }
+.st { color: var(--ink-2); }
+.sym { cursor: pointer; border-radius: 3px; }
+.sym.hit { background: var(--wash-strong); box-shadow: inset 0 -2px 0 var(--ink); }
+/* def→use wire */
+.dot { position: absolute; left: 4px; top: 6px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--ink); background: var(--sheet); z-index: 2; }
+.dot.def { background: var(--ink); }
+.wire { position: absolute; left: 8px; width: 2px; background: var(--ink); z-index: 1; }
+
+/* ---------- inspector (sits on the page, no card) ---------- */
+.insp { min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 14px; padding-top: 2px; }
+.tabs { display: flex; gap: 16px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--rule); }
+.tabs span { padding: 0 0 8px; }
+.tabs .on { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+.q { font-size: 20px; line-height: 1.35; font-weight: 600; margin: 4px 0 0; }
+.p { font-size: 14px; line-height: 1.7; color: var(--ink-2); margin: 0; max-width: 34em; }
+.fig { display: grid; grid-template-columns: 84px 1fr; gap: 16px; align-items: start; }
+.thumb { width: 84px; height: 84px; image-rendering: pixelated; border-radius: 4px; display: block; }
+.thumbcap { font-size: 12.5px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
+.bars { display: grid; grid-template-columns: 52px 1fr 40px; gap: 3px 8px; align-items: center; font-size: 12px; }
+.bars .n { color: var(--ink-2); text-align: right; }
+.bars .track { height: 10px; }
+.bars .fill { height: 10px; border-radius: 2px; background: var(--dim-k); opacity: .35; }
+.bars .v { font-family: var(--code); font-size: 11.5px; color: var(--muted); }
+.bars .true .n { color: var(--ink); font-weight: 600; }
+.bars .true .fill { opacity: 1; }
+.bars .true .v { color: var(--ink); }
+.eq { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; font-size: 13.5px; padding-top: 12px; border-top: 1px solid var(--rule-soft); }
+.eq .k { color: var(--ink-2); }
+.eq .m { font-family: var(--code); font-size: 13px; text-align: right; }
+.eq .big { font-weight: 600; color: var(--ink); }
+.cap { font-size: 12.5px; color: var(--muted); line-height: 1.6; margin: 0; }
+.names { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--muted); align-items: baseline; }
+.names code { font-family: var(--code); font-size: 13px; color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 4px; }
+
+/* symbol card */
+.back { font-size: 13px; color: var(--muted); }
+.sname { display: flex; align-items: baseline; gap: 12px; }
+.sname code { font-family: var(--code); font-size: 24px; font-weight: 600; }
+.sname span { font-size: 13px; color: var(--muted); }
+.shape { display: flex; align-items: baseline; gap: 12px; font-size: 13px; color: var(--muted); }
+.shape code { font-family: var(--code); font-size: 16px; font-weight: 600; color: var(--ink); }
+.shape .val { margin-left: auto; color: var(--ink-2); }
+.shape .val b { font-family: var(--code); color: var(--ink); }
+.flow h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.flow .row { display: grid; grid-template-columns: 16px 30px 1fr; gap: 6px; align-items: baseline; padding: 5px 0; font-size: 13px; }
+.flow .row .g { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--ink); transform: translateY(1px); }
+.flow .row .g.def { background: var(--ink); }
+.flow .row .l { font-family: var(--code); font-size: 12px; color: var(--muted); }
+.flow .row code { font-family: var(--code); font-size: 12.5px; }
+.flow .row .why { grid-column: 3; color: var(--ink-2); font-size: 13px; }
+.fold { display: flex; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--rule-soft); font-size: 13.5px; color: var(--ink-2); }
+.fold span:last-child { color: var(--muted); font-size: 12.5px; }
+
+/* capsule */
+.cbar { display: flex; align-items: center; gap: 20px; height: 60px; padding: 0 20px; font-size: 13px; }
+.cbar .ret { color: var(--muted); }
+.cbar .t { font-weight: 600; }
+.cbar .qs { display: flex; gap: 4px; margin-left: 8px; }
+.cbar .qs span { padding: 5px 12px; border-radius: 999px; color: var(--ink-2); }
+.cbar .qs .on { background: var(--sheet); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--rule); }
+.stepper { display: flex; gap: 0; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+.stepper button { flex: 1; font: inherit; font-size: 13px; padding: 6px 0; border: 0; background: transparent; color: var(--ink-2); cursor: pointer; }
+.stepper button + button { border-left: 1px solid var(--rule); }
+.stepper button.on { background: var(--ink); color: var(--sheet); font-weight: 600; }
+.plot { width: 100%; height: 230px; display: block; }
+.slider { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; font-size: 12.5px; color: var(--muted); }
+.slider input { width: 100%; accent-color: var(--ink); }
+.slider b { font-family: var(--code); color: var(--ink); font-weight: 600; }
+.calc { font-family: var(--code); font-size: 13px; line-height: 1.9; padding: 8px 12px; border-left: 2px solid var(--ink); color: var(--ink); background: var(--sheet); border-radius: 0 6px 6px 0; }
+</style>
+</head>
+<body>
+<div class="review"><span>样稿：960×720 半屏，三个画面。数值来自真实追踪与 Lab 01 探针。</span><button id="theme">切换深色</button></div>
+
+<div class="label">画面一：打开教学台，点「训练一批 → 损失」</div>
+<div class="frame" id="f1"></div>
+
+<div class="label">画面二：在代码里点 <code>loss</code></div>
+<div class="frame" id="f2"></div>
+
+<div class="label">画面三：Lab 01 原理 · 一步训练（下方按钮和滑块可以操作）</div>
+<div class="frame" id="f3"></div>
+
+<script>
+const RAW = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAAAAABXZoBIAAACJElEQVR4nH3SO28TQRQF4DOP3dldrx1kByMcYuQICBKvIPFKGiKgAqWIREMaqlR0VBSUCNHSIVHyG6ClRFBAgALkNODghGAZnPixu96ZOyhGkeMUTHWlTzM6OneA/xy2d7a4Memxsv7RWKu29iEnfM6Kd5eORH69Ua3fhxxBVivmKus/04xrZggjyJALTZJPIlc6crsK8JEEQYUcJrTlUsnv+/FUPcx5RJIZwddG0eKcG1qrOVlfOApsiAwax0JFzDALrdUs7BCtAM57Jo6MFdzl/WsjzwqcCHUqBHFLUBTMjQZaHCdSjmXE42riLO3FPu50jLQ9Axa0XzbNbH6ICpWkq1xG0oFefV/zw0N7G5p3GDOmT9a0eg9OplvHh5jgNpRJAav7ajH49buyOUBmAS+eL8qAIknEk0K8EhXQ2kUR43HKE87VNhel9kqYV9mxARK8GA/H3kx7JuAsNKycGev3tOGAdBzEWLr7dqLAuNAcxann3p9WwlMJpgGEj25uiCyx0LHwbaa3vCUSpqUwpcunr1xcb6uSI4Vnm5mjMz0EO1diaRaWpZFfrc1O+Fy6NZ659RHoENHOyu5Njud1KgPZb0b+t2bu6atBlURk5ZmCyanDqq25YGojPfvpyU7+L0WTrnJ5NZt0O5CCw9guDnSuQ5BFlPaYjeWzzYXpKeFyzdAd/3BwDl7MLdzAmhn/36cu56bcoPx6/kVtUCVwIdo2jfQvzMPrWK2tM4cAAAAASUVORK5CYII=";
+const PROBS = [0.08298, 0.15073, 0.11095, 0.09431, 0.08695, 0.08115, 0.06149, 0.08729, 0.14544, 0.0987];
+const CLASSES = ["T 恤","裤子","套头衫","连衣裙","外套","凉鞋","衬衫","运动鞋","包","短靴"];
+
+/* ---------- shared pieces ---------- */
+function topBar() {
+  return `<header class="top"><span class="brand">Muse Dash 教学台</span>
+  <div class="stages"><span class="on">Lab 02 · MLP</span><span>Lab 03 · CNN</span><span>V1 实机训练</span></div>
+  <span class="spacer"></span><span class="progress">Lab 02 已完成 6 / 6</span>
+  <span class="next">继续 Lab 03：图像变换</span></header>`;
+}
+function stepBar(active) {
+  const xs = [160, 300, 470, 640, 780];
+  const names = ["准备数据","建模型","训练一批","验证","记录结果"];
+  const ink = "var(--ink)", mute = "var(--muted)", rule = "var(--rule)";
+  let s = `<svg viewBox="0 0 920 60" aria-label="训练流程">`;
+  s += `<text x="20" y="35" font-size="12.5" fill="${mute}">Lab 01 原理</text>`;
+  s += `<text x="900" y="35" font-size="12.5" fill="${mute}" text-anchor="end">实机推理</text>`;
+  s += `<line x1="100" y1="31" x2="300" y2="31" stroke="${rule}" stroke-width="2"/>`;
+  s += `<line x1="300" y1="31" x2="640" y2="31" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`;
+  s += `<line x1="640" y1="31" x2="820" y2="31" stroke="${rule}" stroke-width="2" stroke-dasharray="4 4"/>`;
+  s += `<path d="M 430 38 Q 470 58 510 38" fill="none" stroke="${ink}" stroke-width="1.5"/><path d="M 432 34 l -3 6 l 6 0 z" fill="${ink}" transform="rotate(-30 430 38)"/>`;
+  names.forEach((n, i) => {
+    const on = i === active;
+    s += `<circle cx="${xs[i]}" cy="31" r="${on ? 7 : 5}" fill="${on ? ink : "var(--page)"}" stroke="${i===1||i===2?ink:mute}" stroke-width="2"/>`;
+    s += `<text x="${xs[i]}" y="16" font-size="13" text-anchor="middle" fill="${on ? ink : "var(--ink-2)"}" font-weight="${on?600:400}">${n}</text>`;
+  });
+  s += `<text x="522" y="54" font-size="11.5" fill="${mute}">每轮 94 批，共 5 轮</text>`;
+  return `<nav class="steps">${s}</svg></nav>`;
+}
+
+/* ---------- code ---------- */
+// {{id:text}} marks a clickable name; ##comment ; ""string ; kw: def for in return
+const CODE = [
+  [38, "{{def}} {{train_one_epoch:train_one_epoch}}(model, loader, criterion,"],
+  [39, "                    optimizer, device):"],
+  [40, "    model.train()"],
+  [41, "    total_loss, correct, total = 0.0, 0, 0"],
+  [42, "    {{for}} {{train.images:images}}, {{train.labels:labels}} {{in}} loader:"],
+  [43, "        {{train.images:images}} = {{train.images:images}}.to(device)"],
+  [44, "        {{train.labels:labels}} = {{train.labels:labels}}.to(device)"],
+  [45, "        optimizer.zero_grad()"],
+  [46, "        {{train.logits:logits}} = model({{train.images:images}})"],
+  [47, "        {{train.loss:loss}} = criterion({{train.logits:logits}}, {{train.labels:labels}})"],
+  [48, "        {{train.loss:loss}}.backward()"],
+  [49, "        optimizer.step()"],
+  [50, "        bs = {{train.labels:labels}}.size(0)"],
+  [51, "        total_loss += {{train.loss:loss}}.item() * bs"],
+  [52, "        correct += ({{train.logits:logits}}.argmax(1) == {{train.labels:labels}}).sum().item()"],
+  [53, "        total += bs"],
+  [54, "    {{return}} total_loss / total, correct / total"],
+  ["sec", "验证"],
+  [57, "@torch.inference_mode()"],
+  [58, "{{def}} evaluate(model, loader, criterion, device):"],
+  [59, "    model.eval()"],
+  [60, "    total_loss, correct, total = 0.0, 0, 0"],
+  [61, "    {{for}} {{eval.images:images}}, {{eval.labels:labels}} {{in}} loader:"],
+  [62, "        {{eval.images:images}} = {{eval.images:images}}.to(device)"],
+  [63, "        {{eval.labels:labels}} = {{eval.labels:labels}}.to(device)"],
+  [64, "        {{eval.logits:logits}} = model({{eval.images:images}})"],
+  [65, "        {{eval.loss:loss}} = criterion({{eval.logits:logits}}, {{eval.labels:labels}})"],
+];
+const KW = new Set(["def","for","in","return"]);
+function esc(t){return t.replace(/&/g,"&amp;").replace(/</g,"&lt;");}
+function renderLine(src, sel) {
+  return esc(src).replace(/\{\{([^}:]+)(?::([^}]+))?\}\}/g, (_, id, txt) => {
+    if (KW.has(id) && !txt) return `<span class="kw">${id}</span>`;
+    return `<span class="sym${id===sel?" hit":""}">${txt}</span>`;
+  });
+}
+function codeSheet({ anchor, sel, wire }) {
+  let rows = `<div class="sec">训练一批</div>`;
+  for (const [no, src] of CODE) {
+    if (no === "sec") { rows += `<div class="sec">${src}</div>`; continue; }
+    let gut = "";
+    if (wire) {
+      if (no === wire.def) gut = `<span class="dot def"></span>`;
+      else if (wire.uses.includes(no)) gut = `<span class="dot"></span>`;
+      if (no >= wire.def && no < Math.max(...wire.uses)) gut += `<span class="wire" style="top:${no===wire.def?11:0}px;height:${no===wire.def?11:22}px"></span>`;
+      if (no === Math.max(...wire.uses)) gut += `<span class="wire" style="top:0;height:11px"></span>`;
+    }
+    rows += `<div class="ln${no===anchor?" anchor":""}"><span class="no">${no}</span><span class="gut">${gut}</span><span>${renderLine(src, sel)}</span></div>`;
+  }
+  return `<section class="sheet"><div class="bar"><span class="file">lab02.py</span><span class="spacer"></span>
+    <span class="seg"><span class="on">参考答案</span><span>我的代码</span></span>
+    <span class="seg"><span class="on">阅读</span><span>默写</span></span></div>
+    <div class="code">${rows}</div></section>`;
+}
+
+/* ---------- frame 1: step view ---------- */
+function probBars() {
+  let s = "";
+  PROBS.forEach((p, i) => {
+    const t = i === 9 ? " true" : "";
+    s += `<div class="${t}" style="display:contents"><span class="n">${CLASSES[i]}</span><span class="track"><div class="fill" style="width:${(p/0.16*100).toFixed(1)}%"></div></span><span class="v">${(p*100).toFixed(1)}%</span></div>`;
+  });
+  return `<div class="bars">${s}</div>`;
+}
+document.getElementById("f1").innerHTML = topBar() + stepBar(2) + `<main class="split">${codeSheet({ anchor: 47 })}
+<aside class="insp">
+  <div class="tabs"><span>前向</span><span>得分</span><span class="on">损失</span><span>反传</span><span>更新</span></div>
+  <h2 class="q">这一批错了多少？</h2>
+  <p class="p">模型给每张图的 10 个类别各打一个分，换算成概率。正确类别分到的概率越低，损失就越大。</p>
+  <div class="fig">
+    <div><img class="thumb" src="${RAW}" alt="一张短靴"><div class="thumbcap">这张图是短靴<br>批内第 52 张</div></div>
+    ${probBars()}
+  </div>
+  <div class="eq">
+    <span class="k">这张图的损失　−ln 0.099</span><span class="m">2.32</span>
+    <span class="k">整批 64 张取平均，就是 <code>loss</code></span><span class="m big">2.28</span>
+    <span class="k">闭眼瞎猜 10 类的损失　ln 10</span><span class="m">2.30</span>
+  </div>
+  <p class="cap">模型刚随机初始化，最看好的是「裤子」，猜错了；整体和瞎猜差不多，所以损失接近 2.30。训练几轮后会明显下降。</p>
+  <div class="names">本步用到 <code>logits</code><code>labels</code><code>criterion</code><code>loss</code></div>
+</aside></main>`;
+
+/* ---------- frame 2: symbol card ---------- */
+document.getElementById("f2").innerHTML = topBar() + stepBar(2) + `<main class="split">${codeSheet({ anchor: 47, sel: "train.loss", wire: { def: 47, uses: [48, 51] } })}
+<aside class="insp">
+  <span class="back">回到「损失」</span>
+  <div class="sname"><code>loss</code><span>张量，属于 train_one_epoch</span></div>
+  <p class="p">这一批 64 张图的平均误差。它记得自己是怎么算出来的，所以能反向求梯度。</p>
+  <div class="shape"><code>()</code><span>float32 标量</span><span class="val">这一批实测 <b>2.28</b></span></div>
+  <div class="flow">
+    <h4>从哪来</h4>
+    <div class="row"><span class="g def"></span><span class="l">47</span><code>criterion(logits, labels)</code></div>
+    <h4 style="margin-top:10px">到哪去</h4>
+    <div class="row"><span class="g"></span><span class="l">48</span><code>loss.backward()</code><span class="why">求出每个参数的梯度</span></div>
+    <div class="row"><span class="g"></span><span class="l">51</span><code>loss.item() * bs</code><span class="why">只取出数值记账，不再参与求导</span></div>
+  </div>
+  <div style="margin-top:auto">
+    <div class="fold"><span>怎么调用 <code style="font-family:var(--code);font-size:12.5px">criterion</code></span><span>展开</span></div>
+    <div class="fold"><span>常见写错</span><span>2 条</span></div>
+  </div>
+</aside></main>`;
+
+/* ---------- frame 3: autograd capsule ---------- */
+const N = 128, LR = 0.05;
+const X = Array.from({ length: N }, (_, i) => -2 + 4 * i / (N - 1));
+const Y = X.map(x => 3.5 * x - 1.2);
+function run(steps) {
+  let w = 0, b = 0; const hist = [];
+  for (let s = 0; s <= 200; s++) {
+    let L = 0, gw = 0, gb = 0;
+    for (let i = 0; i < N; i++) { const e = w * X[i] + b - Y[i]; L += e * e; gw += 2 * e * X[i]; gb += 2 * e; }
+    hist.push({ w, b, loss: L / N, gw: gw / N, gb: gb / N });
+    w -= LR * gw / N; b -= LR * gb / N;
+  }
+  return hist;
+}
+const H = run();
+const LAB01 = [
+  [1, "x_data = torch.linspace(-2, 2, 128).unsqueeze(1)"],
+  [2, "y_true = 3.5 * x_data - 1.2"],
+  [3, "w = torch.zeros(1, 1, requires_grad=True)"],
+  [4, "b = torch.zeros(1, requires_grad=True)"],
+  [5, ""],
+  [6, "{{for}} step {{in}} range(200):"],
+  [7, "    y_pred = x_data @ w + b"],
+  [8, "    loss = ((y_pred - y_true) ** 2).mean()"],
+  [9, "    loss.backward()"],
+  [10, "    {{with}} torch.no_grad():"],
+  [11, "        w -= 0.05 * w.grad"],
+  [12, "        b -= 0.05 * b.grad"],
+  [13, "    w.grad.zero_()"],
+  [14, "    b.grad.zero_()"],
+];
+KW.add("with");
+const STAGES = [
+  { t: "前向", line: [7], q: "为什么预测全是 0？", p: "刚开始故意让 w = 0、b = 0。不管 x 是多少，x × 0 + 0 都是 0，所以预测线是一条贴着 0 的水平线。", calc: s => `x = 2.00 时　目标 5.80　预测 ${(H[s].w*2+H[s].b).toFixed(2)}` },
+  { t: "算误差", line: [8], q: "loss 18.03 是什么？", p: "每个点到预测线画一条竖线，竖线长度就是误差。把 128 条竖线长度平方后取平均，就是均方误差。", calc: s => `loss = 128 个误差平方的平均 = ${H[s].loss.toFixed(2)}` },
+  { t: "求导", line: [9], q: "w.grad = −9.48 是什么意思？", p: "它是损失对 w 的斜率。斜率是负的，说明把 w 调大一点，损失会下降；数值越大，这个方向越陡。", calc: s => `w.grad = ${H[s].gw.toFixed(2)}　　b.grad = ${H[s].gb.toFixed(2)}` },
+  { t: "更新", line: [11, 12], q: "更新后 w 为什么是 0.474？", p: "沿斜率的反方向走一小步，步长是学习率 0.05。走完这一步，直线抬起来一点，损失从 18.03 降到 13.57。", calc: s => `w ← ${H[s].w.toFixed(3)} − 0.05 × (${H[s].gw.toFixed(2)}) = ${H[s+1].w.toFixed(3)}<br>b ← ${H[s].b.toFixed(3)} − 0.05 × (${H[s].gb.toFixed(2)}) = ${H[s+1].b.toFixed(3)}` },
+];
+let st = 0, k = 0;
+function plot(s, stage) {
+  const W = 400, Hh = 230, px = x => 30 + (x + 2.2) / 4.4 * (W - 40), py = y => Hh - 20 - (y + 9) / 16 * (Hh - 30);
+  const { w, b } = H[s];
+  let g = `<svg class="plot" viewBox="0 0 ${W} ${Hh}">`;
+  g += `<line x1="${px(0)}" y1="10" x2="${px(0)}" y2="${Hh-20}" stroke="var(--rule)"/>`;
+  g += `<text x="26" y="${py(0)+4}" font-size="11" fill="var(--muted)" text-anchor="end">0</text><text x="${px(0)+6}" y="20" font-size="11" fill="var(--muted)">y</text>`;
+  if (stage >= 1) for (let i = 0; i < N; i += 4) g += `<line x1="${px(X[i])}" y1="${py(Y[i])}" x2="${px(X[i])}" y2="${py(w*X[i]+b)}" stroke="var(--muted)" stroke-width="1" opacity=".55"/>`;
+  for (let i = 0; i < N; i += 2) g += `<circle cx="${px(X[i])}" cy="${py(Y[i])}" r="2" fill="var(--ink-2)"/>`;
+  g += `<line x1="${px(-2.2)}" y1="${py(w*-2.2+b)}" x2="${px(2.2)}" y2="${py(w*2.2+b)}" stroke="var(--ink)" stroke-width="2.5"/>`;
+  if (stage === 3 && s < 200) { const w1 = H[s+1].w, b1 = H[s+1].b; g += `<line x1="${px(-2.2)}" y1="${py(w1*-2.2+b1)}" x2="${px(2.2)}" y2="${py(w1*2.2+b1)}" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="5 4"/>`; }
+  const hx = px(2), hy = py(Y[127]);
+  g += `<circle cx="${hx}" cy="${hy}" r="4" fill="none" stroke="var(--ink)" stroke-width="1.5"/><text x="${hx-6}" y="${hy-8}" font-size="11" fill="var(--ink)" text-anchor="end">(2, 5.8)</text>`;
+  g += `<text x="${W-12}" y="${Hh-6}" font-size="11" fill="var(--muted)" text-anchor="end">实线 y = ${w.toFixed(2)}·x ${b<0?"−":"+"} ${Math.abs(b).toFixed(2)}${stage===3&&s<200?"　虚线：走一步之后":""}</text>`;
+  return g + `</svg>`;
+}
+function f3() {
+  const S = STAGES[st];
+  const lines = LAB01.map(([no, src]) => `<div class="ln${S.line.includes(no)?" anchor":""}"><span class="no">${no}</span><span class="gut"></span><span>${renderLine(src)}</span></div>`).join("");
+  document.getElementById("f3").innerHTML = `<header class="top"><span class="brand">Muse Dash 教学台</span><span class="spacer"></span><span class="progress">Lab 01 原理</span></header>
+  <div class="cbar"><span class="ret">返回 Lab 02</span><span class="t">张量与自动求导</span>
+    <div class="qs"><span>像素换轴</span><span class="on">一步训练</span><span>梯度累加</span></div></div>
+  <main class="split"><section class="sheet"><div class="bar"><span class="file">lab01_autograd.py</span></div><div class="code"><div class="sec">手写一次梯度下降</div>${lines}</div></section>
+  <aside class="insp">
+    <div class="stepper">${STAGES.map((x,i)=>`<button class="${i===st?"on":""}" data-i="${i}">${x.t}</button>`).join("")}</div>
+    <h2 class="q">${S.q.replace("18.03", H[k].loss.toFixed(2)).replace("−9.48", H[k].gw.toFixed(2)).replace("0.474", H[Math.min(k+1,200)].w.toFixed(3))}</h2>
+    <p class="p">${k===0 ? S.p : st===0 ? "已经训练了几步，直线离开了 0，预测不再全是 0。拖回第 0 步可以看到开始时的样子。" : S.p.replace("18.03 降到 13.57", `${H[k].loss.toFixed(2)} 降到 ${H[Math.min(k+1,200)].loss.toFixed(2)}`)}</p>
+    ${plot(k, st)}
+    <div class="calc">${S.calc(Math.min(k,199))}</div>
+    <div class="slider"><span>第 <b>${k}</b> 步</span><input type="range" min="0" max="200" value="${k}" aria-label="训练步数"><span>loss <b>${H[k].loss.toFixed(2)}</b></span></div>
+  </aside></main>`;
+  document.querySelectorAll("#f3 .stepper button").forEach(bt => bt.onclick = () => { st = +bt.dataset.i; f3(); });
+  const r = document.querySelector("#f3 input"); r.oninput = () => { k = +r.value; f3(); document.querySelector("#f3 input").focus(); };
+}
+f3();
+
+document.getElementById("theme").onclick = (e) => {
+  const d = document.documentElement.dataset.theme === "dark";
+  document.documentElement.dataset.theme = d ? "light" : "dark";
+  e.target.textContent = d ? "切换深色" : "切换浅色";
+};
+</script>
+</body>
+</html>

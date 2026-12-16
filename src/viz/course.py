@@ -1,5 +1,11 @@
 """教学主轴、胶囊与只读代码引用。"""
 
+import ast
+from pathlib import Path
+import re
+
+from .sources import FILES, index
+
 LAB01 = "labs/01_tensor_and_autograd.ipynb"
 LAB02 = "labs/02_mlp_mnist_pipeline.ipynb"
 LAB03 = "labs/03_cnn_cifar10_visual.ipynb"
@@ -24,48 +30,10 @@ TASKS = {
     LIVE: "window_capture roi_crop window_perception v1_rule_controller input_driver".split(),
 }
 
-# 文件、符号、原始单元位置（学习者插入单元时按符号重新定位）。
-SNIPPET_REGISTRY = {
-    "lab01.preprocess": (LAB01, "preprocess_batch", 4),
-    "lab01.manual_sgd": (LAB01, "x_data", 7),
-    "lab01.optim_sgd": (LAB01, "optimizer", 10),
-    "lab02.setup": (LAB02, "train_ds", 3),
-    "lab02.loader": (LAB02, "train_loader", 5),
-    "lab02.mlp": (LAB02, "SimpleMLP", 8),
-    "lab02.train_call": (LAB02, "criterion", 11),
-    "lab02.train_fn": (LAB02, "train_one_epoch", 11),
-    "lab02.eval_fn": (LAB02, "evaluate", 11),
-    "lab03.setup": (LAB03, "train_tf", 2),
-    "lab03.cnn": (LAB03, "MiniCIFARCNN", 4),
-    "lab03.loop": (LAB03, "criterion", 7),
-    "v1.dataset_scan": (DATASET, "MuseDashWindowDataset._scan_samples", None),
-    "v1.dataset_cls": (DATASET, "MuseDashWindowDataset", None),
-    "v1.transforms": (TRANSFORMS, "build_train_transform", None),
-    "v1.cnn": (MODEL, "SimpleMuseDashCNN", None),
-    "v1.class_weights": (DATASET, "compute_class_weights", None),
-    "v1.train_fn": (TRAINER, "train_one_epoch", None),
-    "v1.eval_fn": (TRAINER, "evaluate_one_epoch", None),
-}
-for ref, (file, symbol, cell) in list(SNIPPET_REGISTRY.items()):
-    solution = "solutions/" + file.removeprefix("src/").replace(".ipynb", "_solution.ipynb")
-    SNIPPET_REGISTRY["sol." + ref] = (solution, symbol, cell)
-SNIPPET_REGISTRY.update({
-    "v1.train_loader": ("scripts/train.py", "run_training", None),
-    "live.capture": ("src/io/screen_capture.py", "WindowScreenCapture.grab", None),
-    "live.roi": (EVALUATOR, "WindowClassifierPerception._crop_to_tensor", None),
-    "live.predict": (EVALUATOR, "WindowClassifierPerception.predict", None),
-    "live.control": ("scripts/run_ai.py", "run_ai_loop", None),
-})
-
 ROLES = {key: dict(symbol=sym, label=label, semantic_color=sym in "BCHWK")
          for key, sym, label in zip("batch channel height width class feature scalar".split(),
                                     "B C H W K D ()".split(), "批次 通道 高 宽 类别 特征 标量".split(), strict=True)}
 ORDER = "raw dataset transform batch forward logits loss backward step evaluate".split()
-SLOTS = [dict(id=key, short=short, icon=icon, zone="prep" if i < 3 else "eval" if i == 9 else "loop")
-         for i, (key, short, icon) in enumerate(zip(
-             ORDER, "原图 数据集 预处理 批次 前向 得分 损失 反传 更新 验证".split(),
-             "image-file database sliders layers cpu bar-chart target rotate-ccw arrow-up-circle check-circle".split(),
-             strict=True))]
 VIEWS = "image_raw dataset_sample transform_compare batch_stack flatten_mlp logits_bars loss_scalar grad_panel param_delta eval_branch".split()
 
 
@@ -74,236 +42,601 @@ def port(name, roles="", sizes=(), dtype="float32"):
     return dict(name=name, dtype=dtype, dims=[[size, names[role]] for role, size in zip(roles, sizes, strict=True)])
 
 
-def node(key, title, tasks, ref, view, shape, text, api, *, reuse=None, probe=None):
-    file, symbol, _ = SNIPPET_REGISTRY[ref]
-    sol = "sol." + ref if "sol." + ref in SNIPPET_REGISTRY else None
-    inputs, outputs, changes = shape
-    what, note, caption, hint, pitfall, cpp = text
-    sig, param, desc, line = api
-    return dict(node_id=key, title=title, progress_ids=tasks, reuse_note=reuse,
-                L1_what=what, L2_shape=dict(inputs=inputs, outputs=outputs, changed_roles=changes.split(), note=note),
-                L3_view=dict(kind=view, trace_key=None if probe else key.split(".")[1], probe_id=probe, caption=caption),
-                L4_api=[dict(sig=sig, params=[[param, desc]], line=line, ref=sol or ref)],
-                L5_code=dict(ref=ref, solution_ref=sol, file=file, symbol=symbol, todo_hint=hint),
-                L6_tips=dict(pitfall=pitfall, cpp=cpp))
+CAPSULES = [{'id': 'lab01',
+  'side': 'left',
+  'short_label': 'Lab 01 原理',
+  'title': '前置原理 · 张量与自动求导',
+  'questions': [{'id': 'layout',
+                 'short': '像素换轴',
+                 'question': '像素为何要换轴？',
+                 'doc': 'layout',
+                 'probe_id': 'lab01_preprocess',
+                 'frame': 'layout'},
+                {'id': 'fit',
+                 'short': '一步训练',
+                 'question': '预测为何全 0、梯度 −9.48 怎么来的？',
+                 'doc': 'fit',
+                 'probe_id': 'lab01_autograd',
+                 'frame': 'fit'},
+                {'id': 'accumulate',
+                 'short': '梯度累加',
+                 'question': '为什么第二次反传变成 6？',
+                 'doc': 'accumulate',
+                 'probe_id': 'lab01_autograd',
+                 'frame': 'accumulate'}],
+  'documents': [{'id': 'layout', 'title': 'lab01_layout.py'},
+                {'id': 'fit', 'title': 'lab01_autograd.py'},
+                {'id': 'accumulate', 'title': 'lab01_accumulate.py'}],
+  'symbols': {}},
+ {'id': 'live',
+  'side': 'right',
+  'short_label': '实机推理',
+  'title': '训练之后 · 实机推理与控制',
+  'questions': [{'id': 'perception',
+                 'short': '双轨推理',
+                 'question': '一帧画面怎么变两行得分？',
+                 'doc': 'evaluator',
+                 'probe_id': 'v1_live_perception',
+                 'frame': 'lanes'},
+                {'id': 'controller',
+                 'short': '规则控制',
+                 'question': '持续看到 hold 会每帧连按吗？',
+                 'doc': 'controller',
+                 'probe_id': 'v1_live_controller',
+                 'frame': 'timeline'}],
+  'documents': [{'id': 'evaluator', 'title': 'src/engine/evaluator.py'},
+                {'id': 'controller', 'title': 'src/controller/v1_rule_controller.py'}],
+  'symbols': {}}]
+
+APIS = {'torch.nn.CrossEntropyLoss': {'sig': "nn.CrossEntropyLoss(weight=None, reduction='mean')",
+                               'params': [{'name': 'input (logits)',
+                                           'desc': '形状 [B, K] 的原始未归一化得分',
+                                           'used_in': ['lab02', 'lab03', 'v1']},
+                                          {'name': 'target (labels)',
+                                           'desc': '形状 [B] 的 int64 类别编号',
+                                           'used_in': ['lab02', 'lab03', 'v1']},
+                                          {'name': 'weight', 'desc': '各类损失权重，用于缓解类别不平衡', 'used_in': ['v1']},
+                                          {'name': 'reduction', 'desc': "默认 'mean'，对整批求平均标量", 'used_in': []}],
+                               'pitfalls': [{'wrong': '先把 logits 做 softmax 再传进去',
+                                             'why': '交叉熵内部已含 log_softmax，重复计算会扭曲梯度。'},
+                                            {'wrong': '把 labels 写成 float32 或 [B, 1]',
+                                             'why': '要求一维 int64 类号 [B]，否则直接报类型或维度错。'}]}}
+
+ALL = ["lab02", "lab03", "v1"]
 
 
-APIS = {
+def _api(key, sig, params, wrong, why):
+    APIS[key] = dict(sig=sig, params=[dict(name=name, desc=desc, used_in=used)
+                                     for name, desc, used in params],
+                     pitfalls=[dict(wrong=wrong, why=why)])
+
+
+_api("torch.optim.AdamW", "AdamW(params, lr=1e-3, weight_decay=0.01)",
+     [("params", "把模型中需要更新的参数交给优化器。", ALL),
+      ("lr", "控制每次更新走多远。", ALL),
+      ("weight_decay", "单独衰减权重，后两阶段改用 0.0001。", ALL[1:])],
+     "每一批都新建优化器", "前几批积累的动量会丢失。")
+_api("torch.utils.data.DataLoader", "DataLoader(dataset, batch_size, shuffle)",
+     [("dataset", "按下标取单个样本。", ALL), ("batch_size", "每批最多 64 张。", ALL),
+      ("shuffle", "训练打乱，验证保持原顺序。", ALL)],
+     "写死每批有 64 张图", "末批可能更小，统计时会多算。")
+_api("torchvision.transforms.Normalize", "Normalize(mean, std)",
+     [("mean", "每个通道先减去各自的均值。", ALL), ("std", "再除以各自的标准差。", ALL)],
+     "直接传入原始图片", "先用 ToTensor 把像素变成浮点张量。")
+_api("torch.nn.Linear", "nn.Linear(in_features, out_features)",
+     [("in_features", "输入最后一维的长度。", ALL), ("out_features", "每个样本输出多少个数。", ALL)],
+     "把批大小当成特征数", "输入宽度和权重矩阵对不上。")
+_api("torch.nn.Conv2d", "nn.Conv2d(in_channels, out_channels, kernel_size, padding=1)",
+     [("in_channels", "输入特征图的通道数。", ALL[1:]), ("out_channels", "要学习多少组卷积核。", ALL[1:]),
+      ("kernel_size", "每次观察的邻域大小。", ALL[1:])],
+     "把图片宽度当成输入通道数", "彩色图片的输入通道应为 3。")
+_api("torch.Tensor.backward", "loss.backward()", [], "先调用 loss.item()", "转成普通数字后就不能沿图求导了。")
+_api("torch.optim.Optimizer.zero_grad", "optimizer.zero_grad(set_to_none=True)", [],
+     "把清零放在反传和更新之间", "优化器会读不到刚算出的梯度。")
+_api("torch.optim.Optimizer.step", "optimizer.step()", [], "只反传不更新", "参数还停在原来的位置。")
+_api("torch.inference_mode", "torch.inference_mode()", [], "只调用 model.eval()", "模型虽切到验证模式，仍会记录求导过程。")
+
+# 每行左侧的名字共用同一条说明，作用域差异在建卡时处理。
+_NOTES = """
+argparse 解析命令行选项，让你能选择快速试跑。
+Path 把目录和文件名拼成当前系统可用的路径。
+torch 提供张量运算、自动求导和优化器。
+nn 从这里取出网络层和损失函数。
+DataLoader 分批取样，把同一批的图像和标签分别叠起来。
+Subset 只保留指定下标，原数据仍在原处。
+datasets 从本地读取图像和对应类别。
+transforms 把图像处理步骤组合成模型需要的输入。
+SimpleMLP 先把图片展平，再用两层全连接网络给十类打分。
+__init__ 创建对象时设置参数，模型在这里注册各层。
+self 指向当前对象，其他方法可以复用它保存的状态。
+hidden_dim 隐藏层为每张图保留的特征数，默认 256。
+dropout 训练时随机置零的比例，验证时保留全部特征。
+net 按定义的顺序把输入依次交给各层。
+Sequential 把多层串起来，上一层的输出就是下一层的输入。
+Flatten 保留批次轴，把每张图剩下的维度展成一行。
+Linear 对每行特征做一次线性变换并加上偏置。
+ReLU 保留正数，把负数置零。
+Dropout 训练时随机遮住部分特征，减少对单个特征的依赖。
+forward 定义输入走过哪些层，调用模型时会自动进入这里。
+x 输入这一层的图像或特征，首维是批大小。
+train_one_epoch 遍历一轮训练集，每批更新一次模型。
+model cnn 保存各层参数，把一批图像变成每类的原始得分。
+loader 按批提供图像和类别编号，循环结束就走完了一轮。
+criterion 对照原始得分和正确类号，计算交叉熵。
+optimizer 跨批保存动量和步数，根据梯度调整参数。
+device 决定模型和张量放在处理器还是显卡上。
+train 切到训练模式，启用随机丢弃和批归一化统计更新。
+total_loss 累加各批平均损失乘以实际张数的结果。
+correct tr_correct val_correct 累加猜对的图片数，最后除以看过的总张数。
+total tr_total val_total 累加已处理的图片数，末批按实际张数算。
+images imgs 把这一批图像按通道排好，送进模型。
+labels targets 每张图对应一个正确的类别编号。
+to 把模型或张量移到指定设备，张量要接住返回值。
+zero_grad 清掉上一批梯度，让这批从头计算。
+logits 每行对应一张图，每列是一个类别的原始得分。
+loss 整批的平均交叉熵，保留计算图供反传使用。
+backward 从损失沿计算图反向求导，把梯度累加到参数上。
+step 根据本批梯度和过去的动量更新模型参数。
+bs batch_size 从当前批次读取实际张数，末批也能算对。
+size 读取指定轴的长度，轴 0 表示这一批有多少张图。
+item 把单元素张量取成普通数字，用于统计和打印。
+argmax 找出每行最高分所在的列，作为预测类号。
+sum 把各项相加，布尔值相加就能数出命中次数。
+evaluate evaluate_one_epoch 用独立验证集检查效果，保持参数不变。
+eval 切到验证模式，关闭随机丢弃并使用已保存的统计量。
+inference_mode 验证时停止记录求导过程，节省内存。
+main 把准备数据、建模和每轮训练验证连起来。
+argv 传入命令行选项，省略时读取启动脚本时的参数。
+parser ArgumentParser 收集并解析脚本能接受的命令行选项。
+add_argument 注册快速试跑开关。
+smoke 只跑一轮小样本，先检查训练流程能否跑通。
+parse_args 读取命令行选项并检查格式。
+root 本地数据目录，脚本从这里读取训练集和验证集。
+__file__ 当前脚本的位置，用它找到项目里的数据目录。
+resolve 把相对路径换成完整路径。
+manual_seed set_seed 固定随机起点，方便重复实验。
+is_available 检查当前环境能否使用显卡。
+tf 训练和验证共用相同的灰度图变换。
+Compose 按列表顺序对每张图执行变换。
+ToTensor 将字节像素除以 255，并把通道轴移到最前。
+Normalize 各通道分别减均值、除以标准差。
+train_full 包含全部训练样本，随后只取前一部分练习。
+val_full 从测试划分中取出单独的验证样本。
+FashionMNIST 读取衣物灰度图和对应的十类标签。
+train_ds 提供训练图像和标签，每个下标对应一对样本。
+val_ds 只供验证取样，不用于更新模型。
+train_loader 每轮打乱训练集，再分成最多 64 张一批。
+val_loader 按固定顺序分批读取验证集，方便复查错例。
+CrossEntropyLoss 把原始得分和正确类号换算成一个损失。
+AdamW 用动量和自适应步长更新参数，另做权重衰减。
+parameters 遍历模型注册的参数，交给优化器或梯度裁剪。
+history 每轮追加一次指标，便于回看训练和验证的变化。
+epoch 当前轮次，一轮要遍历完整个训练子集。
+tr_loss 一轮训练中每张图片的平均损失。
+tr_acc 一轮中猜对的训练图片占比。
+val_loss 验证集上每张图的平均交叉熵。
+val_acc 验证集上预测正确的图片占比。
+append 把新结果追加到列表尾部，保留前面的记录。
+_conv_block ConvBlock block 卷积提取特征，归一化和激活后再池化减半宽高。
+in_c in_channels 这一层接收的通道数，必须和上一层输出一致。
+out_c out_channels 卷积产生的特征图张数，也就是输出通道数。
+Conv2d 在局部邻域共享一组权重，寻找重复出现的图案。
+BatchNorm2d 训练时按通道统计并归一化，验证时复用历史统计。
+MaxPool2d 每个小区域取最大值，这里让宽高各减半。
+MiniCIFARCNN 三级卷积逐步压缩空间，最后输出十类得分。
+num_classes 分类头输出的列数，每列对应一类。
+stage1 将彩色图变成 32 张 16×16 的特征图。
+stage2 把通道增至 64，宽高各缩到 8。
+stage3 产出 128 张 4×4 的特征图。
+pool AdaptiveAvgPool2d 每个通道取空间平均值，得到一个数。
+head classifier 把每张图的通道特征映射到各类得分。
+train_tf 训练时随机改变外观，再转换并归一化。
+ColorJitter 随机改变亮度、对比度等，让模型适应光照变化。
+eval_tf 验证时只做确定的变换，同一张图每次处理结果一致。
+CIFAR10 从本地读取十类 32×32 彩色图。
+preds 每张图得分最高的类别编号。
+run_training 根据配置组装数据、模型和优化器，逐轮训练并保存。
+cfg 保存运行参数，按名字取出当前需要的配置。
+Any 标注这里能接收不同类型的值。
+use_solution 决定训练脚本从哪组模块取出训练组件。
+resume 是否从上次保存的轮次和参数继续训练。
+device_override 手动指定计算设备，留空时自动选择。
+sync_dir 训练结果的额外备份目录。
+get 按键读取配置，找不到时可使用默认值。
+mods _load_training_modules 用名字查找数据、模型和训练函数的入口。
+gpu_name get_device_name 记录本轮使用的显卡名称。
+data_cfg 管理数据目录、图像大小和批大小。
+aug_cfg 保存训练时各项随机增强的强度。
+model_cfg 指定网络结构、通道数和丢弃比例。
+train_cfg 管理轮数、学习率、优化器和梯度裁剪。
+ckpt_cfg 指定断点保存位置和最佳模型的评判指标。
+log_cfg 设置训练记录的保存方式。
+image_size 把不同大小的切片统一缩放到这个边长。
+class_names CLASS_NAMES 类别顺序决定标签编号和输出列的对应关系。
+output_dir mkdir 准备保存模型断点和评估结果的目录。
+num_workers 决定后台用多少个进程读取图片。
+pin_memory 在使用显卡时加快从主机传送数据。
+param_count 统计整张网络需要保存多少个参数元素。
+p 当前遍历到的一组模型参数。
+numel 计算张量里一共有多少个元素。
+class_weights 给少见类别更大的损失权重，减轻样本不均衡。
+tolist 把张量转成普通列表，方便记录或逐项处理。
+opt_name lower strip 统一名称的格式，方便匹配配置选项。
+lr current_lr 控制参数每次更新的步长。
+wd 让权重在更新时适当收缩。
+SGD 用梯度和可选的动量调整参数。
+Adam 根据梯度的一阶和二阶统计量调整步长。
+epochs 计划遍历完整训练集的次数。
+sched_name scheduler CosineAnnealingLR 按余弦曲线调整下一轮的学习率。
+use_amp amp_enabled 只有使用显卡且配置允许时才启用混合精度。
+scaler GradScaler 放大损失以减少小梯度丢失，更新前再还原。
+start_epoch 从头训练时为 1，恢复时接着上次的轮次。
+best_metric 目前最好的验证得分，刷新时保存最佳模型。
+monitor_key 用来判断模型是否进步的指标，默认取宏平均 F1。
+resume_target load_checkpoint 读取上次保存的模型参数、优化器和轮次。
+exists 检查指定的文件或目录是否存在。
+meta 保存恢复训练所需的轮次和历史最佳分数。
+logger ExperimentLogger 按轮次记录指标和图像。
+best_ckpt_path 最佳验证成绩对应的模型文件。
+last_ckpt_path 最近一轮的断点，下次可以从这里继续。
+cm_path plot_confusion_matrix 记录各真实类别被预测成哪一类的次数。
+misclassified_dir 保存预测错误的图片，便于检查原因。
+save_every 每隔指定轮数额外保留一份断点。
+grad_clip grad_clip_norm 限制梯度总范数，避免单次更新过大。
+max_misclassified 限制每次最多导出多少张错例。
+t0 time perf_counter elapsed 记录本轮从训练到验证所用的时间。
+tr_stats 收集这一轮的训练损失和准确率。
+val_stats 汇总验证损失、准确率和宏平均 F1。
+current_score 取出本轮用于比较模型的验证分数。
+row 整理这一轮的学习率和训练、验证指标。
+is_best 判断这轮得分是否超过历史最佳。
+best_eval 刷新最佳分数后重新验证并导出错例。
+save_checkpoint 保存模型和优化器状态，供恢复训练使用。
+log_metrics log_image 把本轮指标或混淆矩阵写入实验记录。
+_sync_artifacts_to_dir 复制已保存的训练结果到备份目录。
+exc 记录同步过程中出现的问题。
+mark 在输出中标出刷新最佳成绩的轮次。
+finish 结束本次记录，确保日志写完。
+MuseDashWindowDataset Dataset 先保存路径和标签，需要时才读取切片。
+root_dir 按类别组织训练或验证切片的根目录。
+transform Callable 取出图片后调用的变换函数。
+Image open raw 从磁盘打开原图，读完后释放文件。
+return_path 验证时额外返回图片路径，方便找回错例。
+class_to_id name idx 按固定类别顺序把名称映射成整数编号。
+samples 保存图片路径与标签的配对，按下标访问。
+class_counts 统计每一类有多少张图，供计算损失权重。
+_scan_samples 扫描各类别目录，建立样本索引并统计数量。
+cls_name cls_dir 当前正在扫描的类别及其图片目录。
+is_dir is_file iterdir 遍历目录时区分图片文件和子目录。
+label 当前图片对应的整数类别编号。
+file_path img_path 记录当前样本的磁盘位置。
+IMAGE_EXTENSIONS 只收录支持的图片格式。
+__len__ 返回样本总数，让加载器安排批次。
+__getitem__ index 按下标取图和标签，验证时还可以带上路径。
+img convert 将原图统一转成三通道彩色图再做变换。
+compute_class_weights power 用反频率的幂平滑类别权重，默认开平方。
+counts tensor 把各类样本数转成浮点张量，便于计算权重。
+ones_like zeros_like 创建形状相同、全为一或全为零的张量。
+weights 为每个类别保存一个损失权重。
+positive any 找出有样本的类别，避免除以零。
+pow 按指定指数缩小类别间的权重差距。
+mean_w mean 计算非空类别的平均权重，用来统一权重尺度。
+build_train_transform ops 依次缩放、随机增强、转成张量并归一化。
+enable 控制是否启用随机增强。
+Resize 把切片缩放到网络要求的尺寸。
+cj 保存颜色扰动的范围。
+aff RandomAffine 随机平移或缩放图像，模拟判定窗的位置偏差。
+IMAGENET_MEAN IMAGENET_STD 三个通道各有一组均值和标准差。
+erasing_p RandomErasing 按概率遮住小块图像，让模型利用其他区域。
+build_eval_transform 只缩放和归一化，让验证和推理使用相同输入格式。
+SimpleMuseDashCNN 用四级卷积把判定窗分成四类。
+base_channels c1 c2 c3 c4 每过一级卷积，输出通道数就翻倍。
+features feat 提取四级特征，默认输出 256 张 4×4 特征图。
+pooled 每个通道平均成一个数，保留两个长度为 1 的空间轴。
+build_model arch 按配置选择网络，默认使用四级轻量卷积网络。
+pretrained 决定是否载入已有的预训练权重。
+models resnet18 mobilenet_v3_small 可选的图像骨干网络，使用时需替换分类头。
+in_features fc 最后一层接收的特征数决定分类头的输入宽度。
+batch 一批图像和标签，验证时还可能带有路径。
+autocast 根据运算选择合适的精度，处理器演示中关闭。
+scale 放大损失后再反传，减小低精度下的数值损失。
+unscale_ 裁剪之前先把梯度还原到实际尺度。
+clip_grad_norm_ 梯度总范数超过上限时，按同一比例缩小。
+update 根据有无溢出调整下一次的缩放倍数。
+y_true t_list t_id 保存验证图片的真实类号。
+y_pred p_list p_id 保存模型预测的类号，顺序与真实标签一致。
+misclassified exported export_misclassified_samples 记录预测错误的样本，供训练后复查。
+paths p_str 验证图片的路径，用来追溯预测错例。
+probs softmax 把每行得分换成总和为 1 的类别概率。
+confs max c_list conf 取出每张图的最高概率作为预测置信度。
+detach cpu 把结果从求导过程分离并移回处理器。
+extend 把本批结果逐项追加到整轮列表。
+metrics compute_classification_metrics 汇总各类别表现，每类等权计算宏平均 F1。
+"""
+NOTES = {}
+for line in _NOTES.strip().splitlines():
+    names, note = re.split(r" (?=[一-龥])", line, maxsplit=1)
+    NOTES.update(dict.fromkeys(names.split(), note))
+
+_GROUPS = [
+    ("prep", "准备数据", "prep", "raw", ["raw", "dataset", "transform", "batch"]),
+    ("model", "建模型", "prep", "arch", ["arch"]),
+    ("train", "训练一批", "loop", "loss", ["forward", "logits", "loss", "backward", "step"]),
+    ("eval", "验证", "eval", "evaluate", ["evaluate"]),
+    ("record", "记录结果", "eval", "history", ["history"]),
+]
+_TASK_GROUPS = {
+    "lab02": [[0,1],[2],[3,4],[5],[]],
+    "lab03": [[0],[1,2,3,4],[],[],[]],
+    "v1": [[0,1],[2],[3,4],[5],[]],
+}
+_LESSONS = {
+    "raw": ("原图", "图片从哪里来？", "先分清训练集和验证集，再从训练集中取出一张原图。", "分别打开训练集和验证集。", "两份数据来自不同划分", "样本和标签一一对应"),
+    "dataset": ("取样", "下标怎样变成一对样本？", "用同一个下标取图像和类号，随后由加载器把它们拼成一批。", "准备训练和验证用的数据集。", "检查样本总数", "取一项核对图片和类号"),
+    "transform": ("变换", "像素怎样变成网络输入？", "像素转成浮点数后，每个通道先减均值，再除以标准差。", "按输入通道数设置变换。", "先转张量再归一化", "验证时不加随机扰动"),
+    "batch": ("拼批", "一轮有多少批？", "6000 张图分成 93 个整批，最后 48 张也算一批。", "把样本分成最多 64 张一批。", "训练打乱，验证保持顺序", "末批按实际张数统计"),
+    "arch": ("网络结构", "模型怎样把图片变成得分？", "把 28×28 个像素展成 784 个数，经 256 个隐藏单元得到十类得分。", "写出模型的各层和前向顺序。", "检查相邻两层的特征数", "输出列数等于类别数"),
+    "forward": ("前向", "一批图像如何送进模型？", "先切到训练模式，再调用模型。每张图都沿同一条路径经过各层。", "用本批图像调用模型。", "模型和图像在同一设备", "保留批次轴"),
+    "logits": ("得分", "哪一列是模型的选择？", "每行最高分所在的列就是预测类号，原始得分可以是负数。", "从每行得分取出预测类别。", "沿类别轴找最大值的位置", "每张图只得到一个类号"),
+    "loss": ("损失", "这一批错了多少？", "交叉熵对照每张图的原始得分和正确类号，算出整批的平均损失。", "用 criterion 计算当前批次的平均损失。", "直接传入原始得分，不先求概率", "标签是一维 int64 张量", "损失是有限的标量"),
+    "backward": ("反传", "怎样知道各参数该往哪调？", "清掉旧梯度，再从损失反向求导。每个参数都会收到本批的梯度。", "清空旧梯度并对本批损失反传。", "清零在反传之前", "反传前保留计算图"),
+    "step": ("更新", "梯度怎么算进新参数？", "AdamW 结合梯度和历史动量调整步长，更新后的参数供下一批使用。", "让优化器更新一次参数。", "先反传再更新", "跨批复用同一个优化器"),
+    "evaluate": ("独立验证", "换一批没学过的图片会怎样？", "切换到验证模式，关闭求导，只统计验证集上的表现，保持参数不变。", "遍历验证集并计算准确率。", "关闭随机丢弃和求导", "不更新参数", "用猜对的张数除以总张数"),
+    "history": ("记录", "怎样比较每一轮的效果？", "每轮结束记下训练损失、验证损失和验证准确率，再比较它们的变化。", "在每轮验证后记录指标。", "记录放在批循环之外", "分清训练和验证指标"),
+}
+_KEYS = {
     "lab02": [
-        ("FashionMNIST(root, train, download, transform)", "train", "True 选训练集，False 选测试集", 'train_full = datasets.FashionMNIST(root="./_lab_data", train=True, download=True, transform=tf)'),
-        ("Subset(dataset, indices)", "indices", "只保留前 6000 个训练下标", "train_ds = Subset(train_full, range(6000))"),
-        ("Normalize(mean, std)", "std", "减去均值后除以标准差", "tf = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.5,), (0.5,))])"),
-        ("DataLoader(dataset, batch_size, shuffle)", "shuffle", "训练每轮重新打乱样本", "train_loader = DataLoader(train_ds, batch_size=64, shuffle=True)"),
-        ("nn.Flatten(start_dim=1)", "start_dim", "从第 1 维展开，保留批次", "nn.Flatten(),"),
-        ("nn.Linear(in_features, out_features)", "out_features", "每张图输出十个得分", "nn.Linear(hidden_dim, 10),"),
-        ("nn.CrossEntropyLoss(reduction='mean')", "reduction", "默认求整批平均损失", "criterion = nn.CrossEntropyLoss()"),
-        ("Tensor.backward(gradient=None)", "gradient", "标量损失默认从 1 开始求导", "loss.backward()"),
-        ("AdamW.step(closure=None)", "closure", "此处直接使用已算出的梯度", "optimizer.step()"),
-        ("model.eval()", "model", "切换到验证模式，关闭随机丢弃", "model.eval()"),
-    ],
+        "main.train_full main.val_full", "main.train_ds main.val_ds main.Subset", "main.tf main.ToTensor main.Normalize",
+        "main.train_loader main.val_loader main.DataLoader", "main.SimpleMLP SimpleMLP.net SimpleMLP.forward",
+        "train.logits train.model train.images", "train.argmax train.logits train.labels",
+        "train.loss train.logits train.labels main.criterion", "train.backward train.zero_grad train.loss",
+        "train.step main.optimizer main.AdamW", "main.evaluate eval.loss eval.logits eval.labels",
+        "main.history main.epoch main.val_acc"],
     "lab03": [
-        ("CIFAR10(root, train, download, transform)", "root", "本地数据目录", 'train_full = datasets.CIFAR10(root="./_lab_data", train=True, download=True, transform=train_tf)'),
-        ("Subset(dataset, indices)", "indices", "只使用前 8000 张训练图", "train_loader = DataLoader(Subset(train_full, range(8000)), batch_size=64, shuffle=True)"),
-        ("ColorJitter(brightness, contrast)", "brightness", "亮度因子在 0.8 到 1.2 间抽取", "transforms.ColorJitter(brightness=0.2, contrast=0.2),"),
-        ("DataLoader(dataset, batch_size, shuffle)", "batch_size", "每批最多取 64 张", "train_loader = DataLoader(Subset(train_full, range(8000)), batch_size=64, shuffle=True)"),
-        ("nn.AdaptiveAvgPool2d(output_size)", "output_size", "每个通道取一个空间平均值", "self.pool = nn.AdaptiveAvgPool2d((1, 1))"),
-        ("nn.Linear(in_features, out_features)", "in_features", "池化后有 128 个特征", "nn.Linear(128, num_classes),"),
-        ("criterion(input, target)", "target", "每张图的正确类别编号", "loss = criterion(logits, labels)"),
-        ("Tensor.backward(gradient=None)", "gradient", "沿计算图把导数传回卷积层", "loss.backward()"),
-        ("AdamW(params, lr, weight_decay)", "weight_decay", "独立于梯度的权重衰减系数", "optimizer = torch.optim.AdamW(cnn.parameters(), lr=1e-3, weight_decay=1e-4)"),
-        ("Tensor.argmax(dim)", "dim", "沿类别维选最高分的位置", "preds = cnn(imgs).argmax(dim=1)"),
-    ],
+        "main.train_full main.val_full", "main.train_ds main.val_ds main.Subset", "main.train_tf main.eval_tf main.ColorJitter",
+        "main.train_loader main.val_loader main.DataLoader", "main.MiniCIFARCNN MiniCIFARCNN.stage1 MiniCIFARCNN.pool MiniCIFARCNN.head",
+        "main.logits main.cnn main.imgs", "main.argmax main.logits main.labels",
+        "main.loss main.logits main.labels main.criterion", "main.backward main.zero_grad main.loss",
+        "main.step main.optimizer main.AdamW", "main.eval main.inference_mode main.preds",
+        "main.val_acc main.epoch main.tr_loss"],
     "v1": [
-        ("sorted(iterable)", "iterable", "按路径排序，固定扫描顺序", "for file_path in sorted(cls_dir.iterdir()):"),
-        ("Image.open(fp)", "fp", "从索引表取出对应图片路径", "with Image.open(img_path) as raw:"),
-        ("Normalize(mean, std)", "mean", "按 RGB 顺序分别减去通道均值", "ops.append(transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD))"),
-        ("DataLoader(dataset, batch_size, shuffle)", "dataset", "提供图像张量与类别编号", "train_loader = DataLoader("),
-        ("nn.AdaptiveAvgPool2d(output_size)", "output_size", "把空间尺寸固定到 1×1", "self.pool = nn.AdaptiveAvgPool2d((1, 1))"),
-        ("nn.Linear(in_features, out_features)", "out_features", "依次对应四种轨道状态", "nn.Linear(c4, num_classes),"),
-        ("torch.pow(input, exponent)", "exponent", "默认取平方根，缓和类别差异", "weights[positive] = torch.pow(total / counts[positive], float(power))"),
-        ("clip_grad_norm_(parameters, max_norm)", "max_norm", "超过 1 时按比例缩小梯度", "nn.utils.clip_grad_norm_(model.parameters(), grad_clip_norm)"),
-        ("AdamW.step(closure=None)", "closure", "CPU 路径直接用裁剪后的梯度", "optimizer.step()"),
-        ("Tensor.max(dim)", "dim", "按类别取最大概率及预测编号", "confs, preds = probs.max(dim=1)"),
-    ],
+        "main.train_ds main.val_ds main.mods", "dataset.MuseDashWindowDataset MuseDashWindowDataset.__getitem__ MuseDashWindowDataset.return_path",
+        "transforms.build_train_transform transforms.build_eval_transform build_train_transform.ops",
+        "main.train_loader main.val_loader main.pin_memory", "model.SimpleMuseDashCNN model.build_model SimpleMuseDashCNN.features",
+        "train.logits train.model train.images", "train.preds train.logits train.targets",
+        "train.loss main.class_weights dataset.compute_class_weights main.criterion",
+        "train.backward train.zero_grad train.clip_grad_norm_", "train.step train.scaler main.optimizer",
+        "trainer.evaluate_one_epoch eval.metrics eval.paths", "main.is_best main.history main.best_ckpt_path main.last_ckpt_path"],
+}
+_OVERRIDES = {
+    "lab03": dict(transform="训练图随机改变亮度和对比度，验证图只转成张量并按三个通道归一化。",
+                  batch="8000 张训练图正好分成 125 批，每批 64 张。",
+                  arch="三级卷积让宽高从 32 缩到 4，最后把 128 个通道各压成一个数。",
+                  evaluate="验证时直接取每行最高分的类号，只统计准确率，不计算验证损失。",
+                  history="每轮打印训练损失和验证准确率，连续观察六轮的变化。"),
+    "v1": dict(raw="从训练和验证目录读取判定窗切片，目录名决定类别。",
+               dataset="先登记路径，用到时才读图。验证集还会返回路径，方便找回错例。",
+               transform="训练时可随机调色、平移和擦除局部。验证和实机推理共用确定的变换。",
+               batch="训练图片数除以 64，余下的图片单独成批。验证时还要保留路径。",
+               arch="四次池化把 64×64 压到 4×4，再把 256 个通道的均值映射为四类得分。",
+               loss="按类别频率的平方根取倒数，给少见类别更大权重，再算加权平均损失。",
+               backward="显卡上可先放大损失再求导。裁剪前要还原梯度，处理器上直接反传。",
+               evaluate="汇总真实和预测类号，每类独立计算 F1 再取平均，少见类也占同样分量。",
+               history="每轮保存最近断点，宏平均 F1 刷新纪录时另存最佳模型。"),
 }
 
-def stage(key, task_group, label, subtitle, classes, english, epochs, batches, last, refs, mapping):
-    gray, game = key == "lab02", key == "v1"
-    k, c, h = len(classes), 1 if gray else 3, 28 if gray else 64 if game else 32
-    d = 256 if gray or game else 128
-    raw = port("raw", "HW", (h,h), "uint8") if gray else port("raw", "HWC", (96 if game else h,)*2+(3,), "uint8")
-    index, target = [port(name, dtype="int64") for name in ("index", "label")]
-    image = port("image", "CHW", (c,h,h))
-    x = port("images", "BCHW", (64,c,h,h))
-    y = port("labels", "B", (64,), "int64")
-    hidden = port("hidden" if gray else "pooled", "BD" if gray else "BCHW", (64,d) if gray else (64,d,1,1))
-    logits = port("logits", "BK", (64,k))
-    loss = port("loss")
-    def weight(name):
-        return port(name, "DD", (256,784)) if gray else port(name, "CCHW", (32,3,3,3))
-    shapes = [
-        ([], [raw], "height width" if gray else "height width channel"),
-        ([index], [raw, target], "height width" if gray else "height width channel"),
-        ([raw], [image], "channel height width" if game else "channel"),
-        ([image,target], [x,y], "batch"),
-        ([x], [port("flat", "BD", (64,784)), hidden] if gray else [hidden], "channel height width feature" if gray else "channel height width"),
-        ([hidden], [logits], "feature class" if gray else "channel height width class"),
-        ([logits,y], [loss], "batch class scalar"),
-        ([loss], [weight("weight.grad")], "feature" if gray else "channel height width"),
-        ([weight("weight"), weight("weight.grad")], [weight("updated")], ""),
-        ([x,y], [port("accuracy")] + ([port("macro_f1")] if game else []), "batch scalar"),
-    ]
-    dataset = "Fashion-MNIST" if gray else "判定窗切片" if game else "CIFAR-10"
-    model = "SimpleMLP" if gray else "SimpleMuseDashCNN" if game else "MiniCIFARCNN"
-    titles = [dataset+" 原图", "按下标取样", "像素变换", "组装一个批次", model+" 前向传播",
-              "分类头的原始得分", "加权交叉熵" if game else "交叉熵损失", "反向传播", "AdamW 更新", "独立验证批"]
-    text = [
-        ("数据集里的一张图：28 × 28 个整数，每个数是一个像素的亮度。" if gray else
-         f"{dataset}里的一张图：每个像素存红、绿、蓝三个整数。",
-         "每个格子只存一个亮度值，范围为 0 到 255。" if gray else "每个像素按红、绿、蓝顺序保存三个整数。",
-         "移动指针，查看像素坐标与原始数值", "核对训练目录与类别子目录。" if game else "找到训练集的读取位置。",
-         "彩色图像的通道顺序决定颜色，读取时先核对 RGB。" if not gray else "黑色对应 0，白色对应 255。此时还没有批次维。",
-         "像逐行读取 unsigned char 数组，每个元素占一个字节。"),
-        ("用一个下标找出一张图和它的正确类别。",
-         "这里展示变换前的图，取样返回时已应用预处理。", "对照类别表，看看标签编号代表什么",
-         "检查取样下标和标签是否一一对应。", "标签是类别编号。样本下标只标记它在数据集中的位置。",
-         "像 vector 的 operator[]，返回图像和整数构成的 pair。"),
-        ("把灰度值除以 255，再以 0.5 为中心缩放。" if gray else "对训练图做随机增强，再按颜色通道分别标准化。",
-         "补出一个灰度通道，像素变为 −1 到 1 的浮点数。" if gray else
-         ("先缩放到 64×64，再把通道移到最前。" if game else "把末尾的三个颜色通道移到最前。"),
-         "比较原始图与变换预览，观察像素分布", "对照训练和验证使用的变换。",
-         "除以 255 只做一次，重复缩放会让亮度挤在一起。" if gray else "验证时去掉随机增强，保留训练时的标准化参数。",
-         "相当于逐通道计算 (float(pixel)/255 - mean) / std。"),
-        ("把 64 张图摞成一批，同时收集各自的标签。", "图像和标签都在最前面多出批次维 B。",
-         "高亮图和另外 63 张图共同参与训练", "训练打乱顺序，验证保持固定顺序。",
-         "最后一批可能不足 64 张。统计准确率要按实际样本数计算。",
-         "像把一组大小相同的数组按顺序写入连续缓冲区。"),
-        ("把每张图展平，再让隐藏层组合像素特征。" if gray else "卷积提取局部特征，池化逐级缩小特征图。",
-         "每张图从 784 个像素变为 256 个隐藏激活。" if gray else f"空间边长逐次减半，最后每张图留下 {d} 个通道均值。",
-         "展平后的像素和随机丢弃前的激活" if gray else "每级前四个通道与全局平均池化结果",
-         "核对输入尺寸、层的先后顺序与返回值。",
-         "展平要保留批次维，避免把不同图片连成一条向量。" if gray else "各通道预览分别缩放亮度，不能直接用亮度比较激活大小。",
-         "像把数组改成每行一张图的矩阵，再做矩阵乘法。" if gray else "像用小矩阵滑过图像，每到一处就计算一次点积。"),
-        (f"分类头把图像特征转换成 {k} 个类别得分。", f"每张图从 {d} 个特征得到 {k} 个分数，批次大小不变。",
-         "最高分对应预测类别，切换概率看相对差距", "核对最后一个线性层的输出维度。",
-         "原始得分可以为负，交给交叉熵前无需自己做 Softmax。", "像为每个类别各做一次内积并加上偏置。"),
-        ("让少见类别在整批损失中占更大权重。" if game else "正确类别的预测概率越低，交叉熵给出的惩罚越大。",
-         "每张图得到一个损失，再归约成一个标量。", "对照均匀猜测基线，区分单图与整批损失",
-         "检查类别计数和权重顺序。" if game else "检查传入的得分和整数标签。",
-         "加权平均的分母是本批标签对应的权重之和。" if game else "标签应为一维整数张量，每个元素都是类别下标。",
-         "像先逐行取正确类的负对数概率，再用累加器求平均。"),
-        ("清空旧梯度，再沿计算图求损失对各参数的导数。", "每个参数都有一份与它同形状的梯度，这里看首层。",
-         "各层梯度大小与整批损失对首层权重的导数", "核对清梯度、反传和更新的先后顺序。",
-         "热力图反映整批样本的影响，不能当成单张图的重要性图。",
-         "像给每个参数配一个累加器，下一批开始前要清空。"),
-        ("AdamW 根据梯度和历史统计量调整模型参数。", "更新只改变数值，参数矩阵的尺寸不变。",
-         "固定同一批图和随机掩码，比较更新前后的损失", "确认反传完成后只更新一次。",
-         "单步损失可能上升，判断训练效果还需要观察多轮验证结果。",
-         "像通过引用原地修改数组，优化器还保存每个元素的历史状态。"),
-        ("换一批验证图，检查模型面对新样本时的表现。", "按图取最高分的类别，再汇总为整批指标。",
-         "验证首图预测与整批指标，核对模型有无改变", "检查验证模式和禁用梯度是否同时生效。",
-         "eval() 改变随机丢弃等层的行为，禁用求导还需要 inference_mode()。",
-         "像用只读参数跑一遍测试集，单独累计正确次数。"),
-    ]
-    bindings = {}
-    for i, (slot, ref, indices) in enumerate(zip(ORDER, refs.split(), mapping, strict=True)):
-        reuse = "本阶段训练与验证循环由仓库提供，核心五步与 Lab 02 完全一致。" if key=="lab03" and i>=6 else None
-        bindings[slot] = node(key+"."+slot, titles[i], [TASKS[task_group][j] for j in indices], key+"."+ref,
-                              "fmap_strip" if i==4 and not gray else VIEWS[i], shapes[i], text[i], APIS[key][i], reuse=reuse)
-    return dict(id=key, label=label, short_label=label.split(" ·")[0], subtitle=subtitle, classes=classes,
-                classes_en=english.split(), default_seed=42, batch_size=64, epochs=epochs, expected_batches=batches,
-                last_batch_size=last, loop_label_template="× 每轮 {batches} 个 batch / × {epochs} 个 epoch",
-                task_ids=TASKS[task_group], bindings=bindings)
+_TYPES = {
+    "DataLoader": "loader train_loader val_loader", "AdamW": "optimizer", "CrossEntropyLoss": "criterion",
+    "nn.Module": "cnn model net head pool stage1 stage2 stage3 features classifier block",
+    "Dataset": "train_full val_full train_ds val_ds", "torch.device": "device",
+    "Compose": "tf train_tf eval_tf", "int": "epoch bs batch_size total correct tr_total tr_correct val_correct val_total num_classes image_size",
+    "float": "lr wd tr_loss tr_acc val_loss val_acc total_loss dropout power", "dict": "cfg mods tr_stats val_stats row history",
+    "bool": "smoke enable is_best resume use_amp amp_enabled return_path", "Path": "root root_dir output_dir file_path img_path",
+}
+_EFFECTS = {"step": "原地更新有梯度的参数，通常没有返回值。", "zero_grad": "清除上批梯度，不改参数。",
+            "backward": "梯度累加到各参数的 grad 中。", "train": "启用训练模式。", "eval": "切换到验证模式。",
+            "append": "修改原列表，不返回新列表。", "clip_grad_norm_": "原地缩放梯度，返回裁剪前的总范数。"}
+
+
+def _view(key, doc):
+    scope, name = key.split(".")[0], key.split(".")[-1]
+    if scope == "eval" or name in ("evaluate", "evaluate_one_epoch", "eval", "inference_mode", "val_correct", "val_total"):
+        return "evaluate"
+    if name in ("loss", "criterion", "CrossEntropyLoss", "class_weights", "compute_class_weights") or scope == "compute_class_weights":
+        return "loss"
+    if name in ("zero_grad", "backward", "scale", "clip_grad_norm_", "unscale_", "grad_clip_norm", "grad_clip"):
+        return "backward"
+    if name in ("optimizer", "AdamW", "step", "lr", "wd", "scaler", "update", "Adam", "SGD"):
+        return "step"
+    if name in ("logits", "argmax", "preds"):
+        return "logits"
+    if scope == "train" or name in ("imgs", "labels", "train", "train_one_epoch"):
+        return "forward"
+    if doc == "model" or scope in ("SimpleMLP", "MiniCIFARCNN", "_conv_block") or name in ("model", "cnn", "SimpleMLP", "MiniCIFARCNN", "_conv_block"):
+        return "arch"
+    if doc == "transforms" or name in ("tf", "train_tf", "eval_tf", "ToTensor", "Normalize", "ColorJitter", "Compose"):
+        return "transform"
+    if doc == "dataset" or name in ("train_ds", "val_ds", "Subset"):
+        return "dataset"
+    if name in ("DataLoader", "train_loader", "val_loader", "num_workers", "pin_memory"):
+        return "batch"
+    if name in ("train_full", "val_full", "datasets", "FashionMNIST", "CIFAR10", "root", "run_training", "mods", "main", "device"):
+        return "raw"
+    return "history"
+
+
+def _card(stage, doc, key, name, kind, scope):
+    k, c, side = {"lab02": (10,1,28), "lab03": (10,3,32), "v1": (4,3,64)}[stage]
+    what = NOTES[name]
+    typ = next((t for t, names in _TYPES.items() if name in names.split()), {
+        "function": "函数", "class": "类", "module": "模块", "param": "参数", "value": "变量"}[kind])
+    api = next((a for a in APIS if a.split(".")[-1] == name), None)
+    effects = [_EFFECTS[name]] if name in _EFFECTS else []
+    dims = dtype = device = constraint = None
+    args, pitfalls = [], []
+    if name in ("images", "imgs", "labels", "targets", "logits", "loss", "preds", "probs", "confs", "feat", "pooled", "class_weights", "counts", "positive") or key.endswith(".forward.x") or key == "compute_class_weights.weights":
+        shape = {"images": ("BCHW", ["B", c, side, side]), "logits": ("BK", ["B", k]), "loss": ("", []),
+                 "feat": ("BCHW", ["B",256,4,4]), "pooled": ("BCHW", ["B",256,1,1]), "weights": ("K", [k])}
+        group = "images" if name in ("x","imgs") else "logits" if name == "probs" else "weights" if name in ("class_weights","counts","positive") else name
+        dims = port(name, *shape.get(group, ("B", ["B"])))["dims"]
+        typ, device = "Tensor", "cpu" if scope == "compute_class_weights" else "device"
+        dtype = "int64" if name in ("labels","targets","preds") else "bool" if name == "positive" else "float32"
+        if name in ("labels","targets","preds"):
+            constraint = f"每个编号都在 0 到 {k-1} 之间。"
+        if name == "logits":
+            constraint = "原始得分可正可负，每行不必加起来等于 1。"
+        if name == "loss":
+            api = "torch.nn.CrossEntropyLoss"
+            constraint = f"非负标量，均匀猜测时约为 {2.303 if k==10 else 1.386}。"
+            if scope == "eval":
+                what = "验证批的平均交叉熵，只用于统计，不参与反传。"
+            else:
+                pitfalls.append(dict(wrong="先用 item() 取数", why="普通数字没有计算图，无法反传。"))
+            for param, value in [("input", "logits"), ("target", "targets" if stage == "v1" else "labels")]:
+                args.append(dict(param=param, value_expr=value, symbol=scope+"."+value))
+    if name == "optimizer" and scope == "main":
+        model = "cnn" if stage == "lab03" else "model"
+        args = [dict(param="params", value_expr=model+".parameters()", symbol="main."+model),
+                dict(param="lr", value_expr="lr" if stage=="v1" else "1e-3", symbol="main.lr" if stage=="v1" else None)]
+        if stage != "lab02":
+            args.append(dict(param="weight_decay", value_expr="wd" if stage=="v1" else "1e-4",
+                             symbol="main.wd" if stage=="v1" else None))
+    if key == "main.criterion" and stage == "v1":
+        args = [dict(param="weight", value_expr="class_weights", symbol="main.class_weights")]
+    if name in ("criterion", "optimizer"):
+        api = "torch.nn.CrossEntropyLoss" if name == "criterion" else "torch.optim.AdamW"
+    if name in ("train_loader", "val_loader"):
+        api = "torch.utils.data.DataLoader"
+        ds = name.removesuffix("_loader") + "_ds"
+        args = [dict(param="dataset", value_expr=ds, symbol="main."+ds),
+                dict(param="batch_size", value_expr='int(data_cfg["batch_size"])' if stage=="v1" else "64", symbol=None),
+                dict(param="shuffle", value_expr=str(name=="train_loader"), symbol=None)]
+    if key == "main.scheduler.step":
+        what, effects, api = "一轮结束后调整下一轮的学习率。", ["改变优化器中的学习率。"], None
+    if key == "train.scaler.step":
+        what, api = "检查梯度是否溢出，数值正常才让优化器更新。", None
+    if key == "main.x":
+        what = "打印时逐个取出的类别权重。"
+    if key == "build_model.weights":
+        what = "为可选骨干网络选择预训练参数，留空时随机初始化。"
+    if key == "compute_class_weights.total":
+        what, typ = "把所有类别的样本数相加。", "float"
+    if stage == "lab03" and name == "tr_loss":
+        what = "累加本轮每批的损失总和，打印时再除以图片数。"
+    if stage == "v1" and name == "history":
+        typ = "list"
+    sub = "history" if key == "main.scheduler.step" else _view(key, doc)
+    step = next(group[0] for group in _GROUPS if sub in group[-1])
+    return dict(id=key, name=name, kind=kind, scope={"train":"train_one_epoch", "eval":"evaluate_one_epoch" if stage=="v1" else "evaluate"}.get(scope, scope),
+                doc=doc, defined_anchor=key, what=what, type_label=typ, dims=dims, dtype=dtype, device=device,
+                constraint=constraint, from_links=[], to_links=[], api_ref=api, call_args=args, effects=effects,
+                pitfalls=pitfalls, view_step=step, view_substep=sub)
+
+
+def _symbols(stage):
+    cards = {}
+    root = Path(__file__).resolve().parents[2]
+    def connect(src, dest, reason=None):
+        if src == dest:
+            return
+        incoming, outgoing = cards[dest]["from_links"], cards[src]["to_links"]
+        link = dict(anchor=src, symbol=src, label=cards[src]["name"])
+        if link not in incoming:
+            incoming.append(link)
+        if not any(link["symbol"] == dest for link in outgoing):
+            outgoing.append(dict(anchor=dest, symbol=dest, why=reason or "传给 " + cards[dest]["name"][:15]))
+
+    for doc, file in FILES[stage].items():
+        path = (root / file).resolve()
+        if not path.is_relative_to(root) or path != root / file:
+            raise ValueError("课程文件路径无效。")
+        idx = index(stage, doc, path.read_text("utf-8-sig"))
+        for key, (name, kind, scope) in idx.names.items():
+            cards[key] = _card(stage, doc, key, name, kind, scope)
+        for stmt, uses in idx.statements.items():
+            if not isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.For, ast.Expr, ast.Return)):
+                continue
+            inputs = list(dict.fromkeys(k for k,r in uses if r == "read" and cards[k]["name"] not in ("self", "nn", "torch")))
+            outputs = [k for k,r in uses if r == "write"]
+            if isinstance(stmt, ast.Expr):
+                if not isinstance(stmt.value, ast.Call) or stmt.value.func not in idx.keys:
+                    continue
+                outputs = [idx.keys[stmt.value.func]]
+            elif isinstance(stmt, ast.Return):
+                outputs = [idx.enclosing[stmt]]
+            elif isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Tuple) and len(outputs) == len(stmt.value.elts):
+                # 平行解包逐项配对，不能把 labels.to(device) 连到 images。
+                for out, expr in zip(outputs, stmt.value.elts):
+                    for node in ast.walk(expr):
+                        if node in idx.keys and idx.keys[node] in inputs:
+                            connect(idx.keys[node], out)
+                continue
+            for out in outputs:
+                for src in inputs:
+                    connect(src, out)
+    if stage != "lab03":
+        for scope, loader in (("train", "train_loader"), ("eval", "val_loader")):
+            for name in ("model", "device", "loader", "criterion", "optimizer"):
+                if scope == "eval" and name == "optimizer":
+                    continue
+                connect("main." + (loader if name == "loader" else name), scope+"."+name,
+                        "传给训练函数" if scope == "train" else "传给验证函数")
+    if stage == "v1":
+        for source, target in [("transforms.build_train_transform", "main.train_tf"),
+                               ("transforms.build_eval_transform", "main.eval_tf"),
+                               ("dataset.MuseDashWindowDataset", "main.train_ds"),
+                               ("dataset.MuseDashWindowDataset", "main.val_ds"),
+                               ("model.build_model", "main.model"),
+                               ("dataset.compute_class_weights", "main.class_weights"),
+                               ("trainer.train_one_epoch", "main.tr_stats"),
+                               ("trainer.evaluate_one_epoch", "main.val_stats")]:
+            connect(source, target, "返回 " + target.split(".")[-1])
+    prefix = "main" if stage == "lab03" else "train"
+    connect(prefix+".backward", prefix+".step", "用新梯度更新参数")
+    for key, card in cards.items():
+        if card["name"] == "loss" and card["view_step"] == "train":
+            prefix = key.split(".")[0]
+            dest = prefix + (".tr_loss" if stage == "lab03" else ".total_loss")
+            card["to_links"] = [dict(anchor=prefix+".backward", symbol=key, why="沿计算图求参数梯度"),
+                                dict(anchor=dest, symbol=dest, why="按本批张数累计损失")]
+    return cards
+
+
+def stage(key, task_group, title, subtitle, classes, english, epochs, batches, last):
+    cards = _symbols(key)
+    steps = []
+    key_sets = iter(_KEYS[key])
+    for (sid, label, zone, default, subs), tasks in zip(_GROUPS, _TASK_GROUPS[key], strict=True):
+        children = []
+        for sub in subs:
+            short, question, summary, prompt, *checks = _LESSONS[sub]
+            summary = _OVERRIDES.get(key, {}).get(sub, summary)
+            keys = next(key_sets).split()
+            anchor = keys[0]
+            slot = "forward" if sub == "arch" else None if sub == "history" else sub
+            view = VIEWS[ORDER.index(slot)] if slot else None
+            if slot == "forward" and key != "lab02":
+                view = "fmap_strip"
+            children.append(dict(id=sub, short=short, doc=cards[anchor]["doc"], anchor=anchor,
+                                 question=question, summary=summary, view_kind=view, trace_key=slot,
+                                 key_symbols=keys, exercise=dict(mask_anchors=[anchor], prompt=prompt, checks=checks)))
+        steps.append(dict(id=sid, short=label, zone=zone, default_substep=default,
+                          progress_ids=[TASKS[task_group][i] for i in tasks], substeps=children))
+    return dict(id=key, title=title, short_label=title.split(" ·")[0], subtitle=subtitle,
+                compare_base="lab02" if key=="lab03" else None, classes=classes, classes_en=english.split(),
+                default_seed=42, batch_size=64, epochs=epochs, expected_batches=batches, last_batch_size=last,
+                documents=[dict(id=d, title=Path(f).name, default=d=="main") for d,f in FILES[key].items()],
+                steps=steps, symbols=cards)
 
 
 STAGES = [
-    stage("lab02",LAB2,"Lab 02 · MLP","Fashion-MNIST 28×28 灰度 10 分类",
+    stage("lab02", LAB2, "Lab 02 · MLP", "Fashion-MNIST 28×28 灰度 10 分类",
           ["T 恤","裤子","套头衫","连衣裙","外套","凉鞋","衬衫","运动鞋","包","短靴"],
-          "T-shirt Trouser Pullover Dress Coat Sandal Shirt Sneaker Bag Boot",5,94,48,
-          "setup setup setup loader mlp mlp train_call train_fn train_fn eval_fn",
-          [[],[0],[],[1],[2],[2],[3],[4],[4],[5]]),
-    stage("lab03",LAB3,"Lab 03 · CNN","CIFAR-10 32×32 彩色 10 分类",
+          "T-shirt Trouser Pullover Dress Coat Sandal Shirt Sneaker Bag Boot", 5, 94, 48),
+    stage("lab03", LAB3, "Lab 03 · CNN", "CIFAR-10 32×32 彩色 10 分类",
           "飞机 汽车 鸟 猫 鹿 狗 青蛙 马 船 卡车".split(),
-          "Airplane Automobile Bird Cat Deer Dog Frog Horse Ship Truck",6,125,64,
-          "setup setup setup setup cnn cnn loop loop loop loop",
-          [[],[],[0],[],[1,2,3],[4],[],[],[],[]]),
-    stage("v1",TRAIN,"V1 · 实机训练","判定窗 64×64 彩色 4 分类",
-          "empty hit gear hold".split(),"empty hit gear hold",30,None,None,
-          "dataset_scan dataset_cls transforms train_loader cnn cnn class_weights train_fn train_fn eval_fn",
-          [[],[0],[1],[],[2],[2],[3],[4],[4],[5]]),
+          "Airplane Automobile Bird Cat Deer Dog Frog Horse Ship Truck", 6, 125, 64),
+    stage("v1", TRAIN, "V1 · 实机训练", "判定窗 64×64 彩色 4 分类",
+          "empty hit gear hold".split(), "empty hit gear hold", 30, None, None),
 ]
-
-def capsule_node(i, key, short, icon, ref, shape, text, api):
-    live = i >= 6
-    tasks = TASKS[LIVE][i-6:i-5] if live else TASKS[LAB1][i:i+1]
-    if i == 9:
-        tasks = TASKS[LIVE][-2:]
-    probe = ("lab01_preprocess" if i<2 else "lab01_autograd" if i<6 else
-             "v1_live_perception" if i<9 else "v1_live_controller")
-    result = node(("live." if live else "pre.")+key, short, tasks, ref, "probe_view", shape, text, api, probe=probe)
-    return dict(result, short=short, icon=icon)
-
-
-raw = port("raw_batch","BHWC",(2,96,96,3),"uint8")
-x = port("x_data","BD",(128,1))
-pred = port("y_pred","BD",(128,1))
-loss = port("loss")
-w = port("w","DD",(1,1))
-grad = port("w.grad","DD",(1,1))
-frame = port("frame_bgr","HWC",(720,1280,3),"uint8")
-roi = port("roi_batch","BCHW",(2,3,64,64))
-probs = port("probabilities","BK",(2,4))
-NODES = [
-    capsule_node(0,"raw_nhwc","原像素","grid","lab01.preprocess",([],[raw],"batch height width channel"),
-        ("观察两张彩色图如何组成四维数组。","最末维依次保存红、绿、蓝三个分量。","独立样例 · 两张 RGB 图",
-         "从最后一维读取同一像素的三个值。","整数采样上界不包含 256。","相当于 unsigned char pixels[2][96][96][3]。"),
-        ("torch.randint(low, high, size, dtype)", "high","不包含上界","raw_batch = torch.randint(0, 256, size=(2, 96, 96, 3), dtype=torch.uint8)")),
-    capsule_node(1,"preprocess","转布局","layers","lab01.preprocess",([raw],[port("x_ready","BCHW",(2,3,96,96))],"channel height width"),
-        ("把颜色通道移到批次后面，再缩放像素。","高和宽的顺序保持不变。","独立样例 · 对照通道位置",
-         "用非正方形小图验证坐标。","直接 reshape 会让颜色和像素错位。","像改变多维数组索引的步长，底层数据可以共享。"),
-        ("Tensor.permute(*dims)","dims","按新顺序列出原维度编号","return (raw_nhwc.permute(0, 3, 1, 2).float() / 255.0).to(target_device)")),
-    capsule_node(2,"linear_forward","线性前向","cpu","lab01.manual_sgd",([x,w],[pred],""),
-        ("用当前斜率和截距预测每个点的纵坐标。","128 行输入分别产生一个预测。","独立样例 · 一次直线拟合",
-         "先算矩阵乘法，再加偏置。","偏置会自动广播到每一行。","像循环计算 y[i] = w*x[i]+b。"),
-        ("x_data @ w + b","w","待学习的斜率矩阵","y_pred = x_data @ w + b")),
-    capsule_node(3,"mse_loss","均方误差","target","lab01.manual_sgd",([pred,port("y_true","BD",(128,1))],[loss],"batch feature scalar"),
-        ("将每个预测误差平方后求平均。","128 个误差合并成一个数。","独立样例 · 拟合误差",
-         "检查预测和目标的形状完全相同。","列向量减一维数组可能广播成方阵。","像累加误差平方后除以样本数。"),
-        ("Tensor.mean(dim=None)","dim","省略时对全部元素取平均","loss = ((y_pred - y_true) ** 2).mean()")),
-    capsule_node(4,"autograd_backward","反向求导","rotate-ccw","lab01.manual_sgd",([loss],[grad,port("b.grad","D",(1,))],"feature"),
-        ("自动计算斜率和截距分别怎样影响误差。","每个待学习参数都有同形状的导数。","独立样例 · 参数更新前的梯度",
-         "在反传后检查 w.grad 和 b.grad。","重复求导会累加到原有梯度。","像按相反顺序遍历表达式树，逐层应用链式法则。"),
-        ("Tensor.backward(gradient=None)","gradient","标量默认传入单位梯度","loss.backward()")),
-    capsule_node(5,"sgd_step","参数更新","arrow-up-circle","lab01.optim_sgd",([w,grad],[port("updated","DD",(1,1))],""),
-        ("沿梯度反方向移动一小步，重新拟合直线。","更新后斜率仍只有一个元素。","独立样例 · 对照更新前后的参数",
-         "对照手写减法和优化器更新。","步长过大会越过最低点。","像原地执行 w -= lr * grad。"),
-        ("torch.optim.SGD(params, lr)","lr","每步沿负梯度移动的比例","optimizer = torch.optim.SGD(model.parameters(), lr=0.05)")),
-    capsule_node(6,"capture","截屏","image-file","live.capture",([],[frame],"height width channel"),
-        ("从一帧模拟画面认识截屏返回的数据。","示例帧的颜色顺序是蓝、绿、红。","独立样例 · 合成画面，不读取屏幕",
-         "查看返回的图像和时间戳。","实际窗口大小可能与示例不同。","像拿到一块按行排列的像素缓冲区。"),
-        ("mss.grab(monitor)","monitor","指定窗口的像素区域","raw = self._sct.grab(self._region.to_mss_monitor())")),
-    capsule_node(7,"roi","ROI","grid","live.roi",([frame],[roi],"batch channel height width"),
-        ("裁出上下两轨判定窗，转成模型输入。","两张切片各自缩放后组成大小为 2 的批。","独立样例 · 两轨切片",
-         "核对裁剪和颜色通道翻转的顺序。","先按原帧坐标裁剪，再缩放切片。","像给图像矩阵指定两个矩形子区域。"),
-        ("roi.crop(frame_bgr)","frame_bgr","保留原始分辨率的输入帧","crop_bgr = roi.crop(frame_bgr)")),
-    capsule_node(8,"predict","推理","cpu","live.predict",([roi],[probs],"channel height width class"),
-        ("一次前向计算两条轨道各自的类别概率。","每条轨道有四个候选类别。","独立样例 · 每行概率之和为 1",
-         "检查上下轨的批内顺序。","沿最后一维归一化，避免混合不同轨道。","像并排处理两条记录，每条返回四个浮点数。"),
-        ("torch.softmax(input, dim)","dim","最后一维对应类别","probs = torch.softmax(logits, dim=-1).detach().cpu().numpy()")),
-    capsule_node(9,"control","控制","check-circle","live.control",([probs],[],""),
-        ("控制器结合预测与历史状态决定动作。","两条轨道的预测变为数量可变的动作列表。","独立样例 · 只演示决策，不发键",
-         "沿时间戳查看连续帧如何影响决策。","单帧最高概率不足以决定是否重复触发。","像保存上一帧状态的有限状态机。"),
-        ("controller.decide(perc, ts_ms)","ts_ms","帧时间戳，单位毫秒","actions = controller.decide(perc, ts_ms)")),
-]
-
-COURSE = dict(schema_version=3, dim_roles=ROLES, slots=SLOTS,
-    topology={"main_order":ORDER[:-1], "loop":{"from":"step","to":"batch"},
-              "eval_branch":{"from":"step","to":"evaluate","badge":"model.eval() + inference_mode()"}},
-    stages=STAGES, capsules=[
-        dict(id="pre",side="left",label="前置原理 · Lab 01",short_label="Lab 01", tracks=[
-            dict(id="pre_layout",title="张量布局",loop=None,nodes=NODES[:2]),
-            dict(id="pre_autograd",title="Autograd 闭环",nodes=NODES[2:6],
-                 loop={"from":"pre.sgd_step","to":"pre.linear_forward","label":"× 200 步梯度下降"})]),
-        dict(id="live",side="right",label="训练之后 · 实机推理",short_label="实机推理",tracks=[
-            dict(id="live_loop",title="逐帧推理与控制",nodes=NODES[6:],
-                 loop={"from":"live.control","to":"live.capture","label":"× 60 FPS 逐帧循环"})])])
+COURSE = dict(schema_version=4, dim_roles=ROLES, apis=APIS, stages=STAGES, capsules=CAPSULES)

@@ -8,8 +8,9 @@ from threading import Lock
 from urllib.parse import parse_qs
 
 from .course import COURSE
-from .prober import list_probe_ids, run_probe
-from .progress import ApiError, get_progress, get_snippet
+from .prober import run_probe
+from .progress import ApiError, get_progress
+from .sources import get_code
 from .tracer import trace
 
 
@@ -17,9 +18,9 @@ _WEB_ROOT = Path(__file__).resolve().parent / "web"
 _STATIC_FILES = {"/":"index.html","/styles.css":"styles.css","/app.js":"app.js"}
 for folder,suffix,names in (
     ("css","css","tokens layout components"),
-    ("js","js","api store axis detail shape trace_bar"),
+    ("js","js","api store code_pane inspector shape step_bar"),
     ("js/views","js","index image_raw transform_compare batch_stack flatten_mlp fmap_strip logits_bars "
-                     "loss_scalar grad_panel param_delta eval_branch probe_view"),
+                     "loss_scalar grad_panel param_delta eval_branch capsule_autograd capsule_layout capsule_live"),
 ):
     for name in names.split():
         filename = f"{folder}/{name}.{suffix}"
@@ -32,6 +33,19 @@ def _unique(pairs):
     if len(result)!=len(pairs):
         raise ApiError(400,"duplicate_key","JSON 字段不能重复。")
     return result
+
+
+def _invalid_constant(value):
+    raise ValueError
+
+
+def _compute(fn, *args, **kwargs):
+    if not _COMPUTE_LOCK.acquire(timeout=10):
+        raise ApiError(503, "busy", "正在计算，请稍后重试。")
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        _COMPUTE_LOCK.release()
 
 
 def create_server(project_root: Path | str, host: str="127.0.0.1", port: int=8765):
@@ -64,7 +78,7 @@ def create_server(project_root: Path | str, host: str="127.0.0.1", port: int=876
             try:
                 size = int(lengths[0])
                 raw = self.rfile.read(size)
-                data = json.loads(raw.decode("utf-8"),object_pairs_hook=_unique)
+                data = json.loads(raw.decode("utf-8"),object_pairs_hook=_unique,parse_constant=_invalid_constant)
                 if len(raw)!=size or not isinstance(data,dict):
                     raise ValueError
                 return data
@@ -75,22 +89,13 @@ def create_server(project_root: Path | str, host: str="127.0.0.1", port: int=876
             if self.path not in ("/api/trace","/api/probe"):
                 raise ApiError(404,"not_found","找不到该地址。")
             data = self._body()
-            if not _COMPUTE_LOCK.acquire(timeout=10):
-                raise ApiError(503,"busy","正在计算，请稍后重试。")
-            try:
-                if self.path=="/api/trace":
-                    return trace(root,data)
-                if data.keys()-{"probe_id","mode"}:
-                    raise ApiError(400,"unknown_field","请求含有未知字段。")
-                probe,mode = data.get("probe_id"),data.get("mode","auto")
-                if probe not in list_probe_ids() or mode not in ("auto","learner","solution"):
-                    raise ApiError(400,"bad_request","请检查探针名称与模式。")
-                result = run_probe(probe,mode,root)
-                if not result["ok"] and not result["learner_not_implemented"]:
-                    result["error"] = "探测运行失败，请检查已保存的实现。"
-                return result
-            finally:
-                _COMPUTE_LOCK.release()
+            if self.path == "/api/trace":
+                return _compute(trace, root, data)
+            if data.keys() - {"probe_id", "revision"}:
+                raise ApiError(400, "unknown_field", "请求含有未知字段。")
+            if not isinstance(data.get("revision", ""), str):
+                raise ApiError(400, "bad_request", "请检查文件版本。")
+            return _compute(run_probe, data.get("probe_id"), root, data.get("revision"))
 
         def _dispatch(self):
             port = self.server.server_port
@@ -111,18 +116,22 @@ def create_server(project_root: Path | str, host: str="127.0.0.1", port: int=876
                 if target.is_file():
                     mime = {".js":"text/javascript",".html":"text/html",".css":"text/css"}[target.suffix]
                     return self._send(200,target.read_bytes(),mime)
-            if path=="/api/course":
-                return self._json(200,COURSE)
-            if path=="/api/progress":
-                return self._json(200,get_progress(root))
-            if path=="/api/snippet":
+            if path in ("/api/course", "/api/progress") and query:
+                raise ApiError(400, "unknown_field", "这个地址不需要额外参数。")
+            if path == "/api/course":
+                return self._json(200, COURSE)
+            if path == "/api/progress":
+                return self._json(200, get_progress(root))
+            if path == "/api/code":
                 try:
-                    q = parse_qs(query,keep_blank_values=True,strict_parsing=True,errors="strict",max_num_fields=2)
-                    if not q.get("ref") or q.keys()-{"ref","revision"} or any(len(v)!=1 for v in q.values()):
+                    q = parse_qs(query, keep_blank_values=True, strict_parsing=True, errors="strict", max_num_fields=5)
+                    if q.keys() - {"stage", "doc", "step", "mode", "revision"}:
+                        raise ApiError(400, "unknown_field", "请求含有未知字段。")
+                    if not {"stage", "doc"} <= q.keys() or any(len(v)!=1 or not v[0] for v in q.values()):
                         raise ValueError
                 except ValueError:
-                    raise ApiError(400,"bad_request","请提供唯一的片段标识。") from None
-                return self._json(200,get_snippet(root,q["ref"][0],q.get("revision",[None])[0]))
+                    raise ApiError(400, "bad_request", "请指定唯一的阶段和文档。") from None
+                return self._json(200, _compute(get_code, root, **{k:v[0] for k,v in q.items()}))
             raise ApiError(404,"not_found","找不到该地址。")
 
         def do_GET(self):

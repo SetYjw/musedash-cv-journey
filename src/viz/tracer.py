@@ -1,6 +1,9 @@
 """One CPU batch, with the actual training forward pass and an isolated replay."""
 
+import ast
 import base64
+import importlib.util
+import numpy as np
 from contextlib import contextmanager, ExitStack
 from copy import deepcopy
 from functools import lru_cache
@@ -10,6 +13,7 @@ import math
 from pathlib import Path
 import random
 import struct
+import sys
 import zlib
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -19,10 +23,10 @@ from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 from PIL import Image, ImageChops, ImageDraw
 
-from .course import SNIPPET_REGISTRY, STAGES, port
-from .prober import _exec_nodes, _fresh_module, _glyph, _namespace, _pixels
+from .course import ORDER, STAGES, port
+from .sources import FILES, checked
 from .progress import ApiError, CIFAR, check_revision, data_status, fashion_files, stamp, v1_config
-from .scanner import _definition, _read_notebook, scan_progress
+
 
 STAGE = {s["id"]:s for s in STAGES}
 CPU = torch.device("cpu")
@@ -75,6 +79,31 @@ def _colors(x):
 
 def _image(x):
     return Image.fromarray(x.squeeze(0).numpy() if len(x)==1 else x.permute(1,2,0).numpy())
+
+
+def _glyph(kind: str) -> Image.Image:
+    image = Image.new("RGB", (96, 96), "#182646")
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((5, 10, 90, 85), radius=14, fill="#2c4070", outline="#899dc5", width=2)
+    draw.ellipse((18, 28, 56, 66), outline="#9eb4d3", width=2)
+    if kind == "hit":
+        draw.ellipse((44, 24, 82, 62), fill="#ef718b", outline="#fff3b8", width=3)
+        draw.ellipse((54, 34, 61, 41), fill="#ffffff")
+    elif kind == "gear":
+        draw.polygon(
+            [(66, 17), (72, 33), (89, 32), (79, 46), (91, 60), (73, 60),
+             (66, 77), (58, 61), (41, 61), (51, 46), (40, 33), (57, 33)],
+            fill="#e8c45c",
+        )
+        draw.ellipse((58, 39, 74, 55), fill="#273850")
+    elif kind == "hold":
+        draw.rounded_rectangle((29, 34, 89, 63), radius=12, fill="#59d3be", outline="#c3fff2", width=2)
+        draw.ellipse((33, 38, 54, 59), fill="#e5ffef")
+    return image
+
+
+def _pixels(image: Image.Image) -> torch.Tensor:
+    return torch.from_numpy(np.array(image, copy=True))
 
 
 def _synthetic(stage, train, seed):
@@ -151,7 +180,7 @@ def _v1_data(root, stack, module, seed):
                 dest.mkdir(parents=True,exist_ok=True)
                 img.save(dest/f"{i:03}.png")
     with component("dataset"):
-        cls = module("dataset","data.dataset").MuseDashWindowDataset
+        cls = module("dataset").MuseDashWindowDataset
         datasets = [cls(path) for path in dirs]
         pairs = []
         for ds in datasets:
@@ -160,7 +189,7 @@ def _v1_data(root, stack, module, seed):
             require(labels.min()>=0 and labels.max()<4)
             pairs.append((ds,labels))
     with component("transform"):
-        transforms = module("transform","data.transforms")
+        transforms = module("transforms")
         ops = [transforms.build_train_transform(64,cfg.get("augmentations")),transforms.build_eval_transform(64)]
     return mode,pairs,ops
 
@@ -265,17 +294,25 @@ def _data(root,stage,by,value,seed,stack,module):
                    sampler_note=f"固定种子无放回选批，当前样本和另外 {len(y)-1} 张图共同参与损失与梯度计算。"))
     return mode,sample,steps,batches,counts,_png(_image(((batches[1][0][0]*sigma+mu)*255).round().clamp(0,255).byte()))
 
-def _definition_from(root, ref, names):
-    file = SNIPPET_REGISTRY[ref][0]
-    trees,_ = _read_notebook(root/file)
-    nodes = [_definition([t.body for t in trees],name) for name in names]
-    if names[0]=="_conv_block" and nodes[0] is None:
-        nodes.pop(0)
-    if None in nodes:
-        raise AttributeError
-    namespace = _namespace()
-    _exec_nodes(nodes,file,namespace)
-    return namespace[names[-1]]
+def reference_module(root, stage, doc):
+    """只加载注册的参考定义。单批验证不导出错例，不能连带导入待填写的 trainer。"""
+    path = checked(root, FILES[stage][doc])
+    spec = importlib.util.spec_from_file_location("_viz_" + doc, path)
+    module = importlib.util.module_from_spec(spec)
+    if doc == "trainer":
+        tree = ast.parse(path.read_text("utf-8-sig"))
+        tree.body = [n for n in tree.body if not (isinstance(n, ast.ImportFrom) and n.module == "src.engine.trainer")]
+        exec(compile(tree, str(path), "exec"), vars(module))
+    elif doc == "controller":
+        # dataclass 在解析延迟注解时按模块名查表。
+        sys.modules[spec.name] = module
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.modules.pop(spec.name, None)
+    else:
+        spec.loader.exec_module(module)
+    return module
 
 
 def _loader(batch):
@@ -481,49 +518,11 @@ def _evaluate(model,evaluate,criterion,batch,classes,url,stage):
                             data_url=url,logits=logits.tolist(),probs=logits.softmax(0).tolist()),
                 note=f"仅演示独立验证集前 {len(y)} 张，参数和运行统计量保持不变。")
 
-GROUPS = {"forward":("forward","logits"),"backward":("backward","step")}
-REASONS = {"todo":"任务尚未填写","incomplete":"任务尚未完成","runtime_error":"运行时出现异常",
-           "contract_violation":"计算结果未通过形状、数值或步骤检查","missing_symbol":"找不到需要的定义"}
+def _attempt(root, stage, by, value, seed, stack):
+    def module(doc):
+        return reference_module(root, "v1", doc)
 
-
-def _origin(impl,code=None):
-    return dict(impl=impl,source=impl,reason_code=code,reason=REASONS[code]+"，使用参考实现。" if code else None)
-
-
-def _origins(root,stage):
-    tasks = scan_progress(root)["node_status"]
-    bindings = STAGE[stage]["bindings"]
-    origins = {}
-    for slot,binding in bindings.items():
-        if slot in origins:
-            continue
-        group = GROUPS.get(slot,(slot,))
-        ids = [task for key in group for task in bindings[key]["progress_ids"]]
-        states = {tasks[t]["status"] for t in ids}
-        if not states or states=={"ready"}:
-            impl = "builtin" if stage=="lab03" and slot in ("loss","backward","evaluate") else "repo"
-            origin = _origin(impl)
-        elif states=={"completed"}:
-            origin = _origin("learner")
-        else:
-            origin = _origin("reference","todo" if states=={"upcoming"} else "incomplete")
-        for key in group:
-            origins[key] = origin
-    origins["batch"]["reason"] = "固定种子教学选批，保证包含选中的样本。"
-    return origins
-
-
-def _attempt(root,stage,by,value,seed,origins,stack):
-    def learner(slot):
-        return origins[slot]["impl"]=="learner"
-
-    def module(slot,name):
-        prefix = "src." if learner(slot) else "solutions."
-        return stack.enter_context(_fresh_module(root,prefix+name))
-
-    def notebook(slot,ref,*names):
-        return _definition_from(root,("" if learner(slot) else "sol.")+stage+"."+ref,names)
-
+    lab = reference_module(root, stage, "main") if stage != "v1" else None
     mode,sample,steps,batches,counts,val_url = _data(root,stage,by,value,seed,stack,module)
     step_rng = torch.get_rng_state()
     classes = STAGE[stage]["classes"]
@@ -532,34 +531,34 @@ def _attempt(root,stage,by,value,seed,origins,stack):
     with component("forward"):
         torch.random.default_generator.manual_seed(seed+1)
         if stage=="lab02":
-            model = notebook("forward","mlp","SimpleMLP")()
+            model = lab.SimpleMLP()
         elif stage=="lab03":
-            model = notebook("forward","cnn","_conv_block","MiniCIFARCNN")()
+            model = lab.MiniCIFARCNN()
         else:
-            model = module("forward","models.simple_cnn").SimpleMuseDashCNN()
+            model = module("model").SimpleMuseDashCNN()
         optimizer = torch.optim.AdamW(model.parameters(),lr=1e-3,weight_decay=.01 if stage=="lab02" else .0001)
     with component("loss"):
         weights = None
         if stage=="v1":
-            weights = module("loss","data.dataset").compute_class_weights(counts,power=.5)
+            weights = module("dataset").compute_class_weights(counts,power=.5)
             require(weights.shape==(k,) and torch.isfinite(weights).all() and (weights>=0).all() and weights.sum()>0)
         criterion = nn.CrossEntropyLoss(weight=weights)
     with component("backward"):
         if stage=="lab02":
-            train = notebook("backward","train_fn","train_one_epoch")
+            train = lab.train_one_epoch
         elif stage=="lab03":
             train = _cnn_train
         else:
-            train = module("backward","engine.trainer").train_one_epoch
+            train = module("trainer").train_one_epoch
         torch.set_rng_state(step_rng)
         forward,logits,backward,step = _training(model,train,criterion,optimizer,batches[0],stage,pos,k)
     with component("evaluate"):
         if stage=="lab02":
-            evaluate = notebook("evaluate","eval_fn","evaluate")
+            evaluate = lab.evaluate
         elif stage=="lab03":
             evaluate = _cnn_eval
         else:
-            evaluate = module("evaluate","engine.trainer").evaluate_one_epoch
+            evaluate = module("trainer").evaluate_one_epoch
         steps["evaluate"] = _evaluate(model,evaluate,criterion,batches[1],classes,val_url,stage)
     row = logits[pos]
     probs = row.softmax(0)
@@ -572,34 +571,37 @@ def _attempt(root,stage,by,value,seed,origins,stack):
                  loss=dict(criterion="CrossEntropyLoss",batch_loss=step["loss_before"],sample_loss=sample_loss,
                            sample_weighted_loss=None if weights is None else sample_loss*weights[label].item(),
                            true_prob=probs[label].item(),ln_k=math.log(k),class_weights=None if weights is None else weights.tolist()))
-    return mode,sample,{key:steps[key] for key in origins}
+    x, y = batches[0]
+    def measured(tensor, summary):
+        return dict(shape=list(tensor.shape), dtype=str(tensor.dtype).removeprefix("torch."),
+                    min=tensor.min().item(), max=tensor.max().item(), summary=summary)
+    prefix = "main." if stage == "lab03" else "train."
+    values = {
+        prefix + ("imgs" if stage == "lab03" else "images"):
+            measured(x, f"{len(x)} 张归一化图像，范围 {x.min():.2f} 到 {x.max():.2f}"),
+        prefix + ("targets" if stage == "v1" else "labels"):
+            measured(y, f"{len(y)} 个类别编号，最小 {y.min()}，最大 {y.max()}"),
+        prefix + "logits": measured(logits, f"每张图有 {k} 个原始得分"),
+        prefix + "loss": dict(shape=[], dtype="float32", value=step["loss_before"],
+                              summary=f"整批平均损失 {step['loss_before']:.3f}，均匀猜测约为 {math.log(k):.3f}"),
+    }
+    if weights is not None:
+        values["main.class_weights"] = measured(weights, "各类权重按训练集的样本数计算")
+    return mode, sample, {k:steps[k] for k in ORDER}, values
 
 
 @lru_cache(32)
-def _trace(root,stage,by,value,seed,rev):
+def _trace(root, stage, by, value, seed, rev):
     start = perf_counter()
-    origins = _origins(root,stage)
-    while True:
-        try:
-            with ExitStack() as stack:
-                mode,sample,steps = _attempt(root,stage,by,value,seed,origins,stack)
-            break
-        except ApiError:
-            raise
-        except Exception as exc:
-            slot,code = exc.args if isinstance(exc,ComponentError) else (None,"runtime_error")
-            if slot and origins[slot]["impl"]=="learner":
-                fallback = GROUPS.get(slot,(slot,))
-            else:
-                fallback = [s for s,v in origins.items() if v["impl"]=="learner"]
-            if not fallback:
-                raise ApiError(422,"trace_failed","无法完成单步追踪，请检查本地数据和参考实现。") from exc
-            for key in fallback:
-                origins[key] = _origin("reference",code)
-    refs = [s for s,v in origins.items() if v["impl"]=="reference"]
-    return dict(schema_version=3,stage=stage,revision=rev,data_mode=mode,seed=seed,model_state="random_init",
-                elapsed_ms=round((perf_counter()-start)*1000,2),origins=origins,sample=sample,steps=steps,
-                summary_badges=dict(has_reference_fallback=bool(refs),reference_slots=refs,is_synthetic_data=mode=="synthetic"))
+    try:
+        with ExitStack() as stack:
+            mode, sample, steps, values = _attempt(root, stage, by, value, seed, stack)
+    except ApiError:
+        raise
+    except Exception as exc:
+        raise ApiError(422, "trace_failed", "无法完成单步追踪，请检查本地数据和课程文件。") from exc
+    return dict(schema_version=4, stage=stage, revision=rev, data_mode=mode, seed=seed,
+                elapsed_ms=round((perf_counter()-start)*1000,2), sample=sample, steps=steps, symbol_values=values)
 
 
 def trace(project_root,request):
@@ -613,7 +615,7 @@ def trace(project_root,request):
     if set(pick)!={"by","value"} or type(seed) is not int or not 0<=seed<=2147483647:
         raise invalid
     by,value = pick["by"],pick["value"]
-    if by not in ("class","index","random") or not isinstance(request.get("revision",""),str):
+    if by not in ("class","index","random") or not isinstance(request.get("revision"),str):
         raise invalid
     if by=="random":
         if value is not None:
