@@ -121,13 +121,15 @@ git branch -D exp/lr-3e-4         # 大写 D：强制删除未合并分支，确
 
 **工作树**让同一个仓库同时有多个文件夹，每个文件夹检出一个分支，互不干扰，提交历史仍然是同一份。
 
-### 4.2 本仓库正在用的布局
+### 4.2 本仓库用过的布局
 
 ```text
 E:/musedash-cv-journey/                         ← 主工作树，分支 main（你的作业在这里）
 E:/AI-Worktrees/musedash-cv-journey/viz-v4/     ← 工作树，分支 viz-v4（教学台 V4）
 E:/AI-Worktrees/musedash-cv-journey/git-colab-guide/ ← 工作树，分支 docs-git-colab（本教程）
 ```
+
+这两棵工作树在分支并入 `main` 后已经移除，分支也删掉了。这就是一个任务的完整生命周期：开工作树 → 提交 → 合并 → 移除工作树 → 删分支。
 
 查看现有工作树：
 

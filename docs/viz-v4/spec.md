@@ -1,8 +1,8 @@
 # 教学工作台 V4 · 审计整合与前后端唯一技术契约（spec.md）
 
 > 审计与整合：独立审计整合方｜总负责人：Claude｜后端与主体实现：GPT｜视觉规范：Claude 与 Gemini 另出。
-> 最高依据：[brief.md](file:///E:/AI-Worktrees/musedash-cv-journey/viz-v4/docs/viz-v4/brief.md)（硬约束：**视觉上不拥挤，一眼分清主次层次**）。
-> 审计对象：[proposal-claude.md](file:///E:/AI-Worktrees/musedash-cv-journey/viz-v4/docs/viz-v4/proposal-claude.md)、[proposal-gpt.md](file:///E:/AI-Worktrees/musedash-cv-journey/viz-v4/docs/viz-v4/proposal-gpt.md)。
+> 最高依据：任务简报（硬约束：**视觉上不拥挤，一眼分清主次层次**）。简报与两份独立方案已于合并后删除，可在 Git 历史提交 ae7abce 中查阅。
+> 审计对象：Claude 与 GPT 的两份独立方案（同上，见 Git 历史）。
 > 范围限定：`src/viz/`、`scripts/viz_pipeline.py`、`tests/test_viz.py`、`docs/viz-v4/`。**严禁修改** `labs/`、`solutions/` 及学习者 `src/`（只读引用）。
 
 ---
@@ -15,11 +15,11 @@
 
 | 核实项 | 代码 / 实测事实 | Claude 方案核实 | GPT 方案核实 |
 | :--- | :--- | :--- | :--- |
-| **Autograd 探针数值** | [prober.py:190-232](file:///E:/AI-Worktrees/musedash-cv-journey/viz-v4/src/viz/prober.py#L190-L232) 用无噪声 `x = linspace(-2, 2, 128)`, `y = 3.5*x - 1.2`, `w=0, b=0, lr=0.05`（注：`labs/01` Cell 7 含 `0.1*randn` 噪声）：`pred` 全 `0`；`loss0 = 18.030552`；`w.grad = -9.480315`；`b.grad = 2.400000`；`w1 = 0.474016`；`b1 = -0.120000`；`loss1 = 13.567438`；第 200 步 `w = 3.500, b = -1.200, loss200 ≈ 0`。二次反传 `3 → 6` 来自**独立标量** `demo = tensor([1.0], requires_grad=True)` 对 `3 * demo` 反传两次，**不是 `w.grad`**。 | 数值 `18.03 / -9.48 / 0.474 / lr=0.05` 属实；**但存在事实错误**：第 149 行将 `3 → 6` 错写成「`w.grad` 两次 3 → 6」，混淆了两个实验。 | 全部数值（含 `x=2 → y=5.8`、`b1=-0.12`）与独立标量 `d=1` 的 `3 → 6` 实验均完全属实。 |
-| **Lab 02 样本与代码** | `train_ds = 6000`、`batch_size = 64` → `93×64 + 48 = 94` 批，末批 `48` 张；`val_ds = 1000` → 16 批（末批 40）；5 轮；`Normalize((0.5,), (0.5,))`；`AdamW(lr=1e-3)`（默认 `wd=0.01`）。学习者 [02_mlp_mnist_pipeline.ipynb](file:///E:/AI-Worktrees/musedash-cv-journey/viz-v4/labs/02_mlp_mnist_pipeline.ipynb) 把 `images, labels` 改名为 `x, y`，且有 3 处 `return` 后不可达 `raise`；当前扫描 `Lab 02 = 6/6`。 | 6000、64、`6/6` 属实。 | 6000/64 末批 48、学习者 `x, y` 改名、6/6 进度均属实。 |
+| **Autograd 探针数值** | [prober.py:190-232](../../src/viz/prober.py#L190-L232) 用无噪声 `x = linspace(-2, 2, 128)`, `y = 3.5*x - 1.2`, `w=0, b=0, lr=0.05`（注：`labs/01` Cell 7 含 `0.1*randn` 噪声）：`pred` 全 `0`；`loss0 = 18.030552`；`w.grad = -9.480315`；`b.grad = 2.400000`；`w1 = 0.474016`；`b1 = -0.120000`；`loss1 = 13.567438`；第 200 步 `w = 3.500, b = -1.200, loss200 ≈ 0`。二次反传 `3 → 6` 来自**独立标量** `demo = tensor([1.0], requires_grad=True)` 对 `3 * demo` 反传两次，**不是 `w.grad`**。 | 数值 `18.03 / -9.48 / 0.474 / lr=0.05` 属实；**但存在事实错误**：第 149 行将 `3 → 6` 错写成「`w.grad` 两次 3 → 6」，混淆了两个实验。 | 全部数值（含 `x=2 → y=5.8`、`b1=-0.12`）与独立标量 `d=1` 的 `3 → 6` 实验均完全属实。 |
+| **Lab 02 样本与代码** | `train_ds = 6000`、`batch_size = 64` → `93×64 + 48 = 94` 批，末批 `48` 张；`val_ds = 1000` → 16 批（末批 40）；5 轮；`Normalize((0.5,), (0.5,))`；`AdamW(lr=1e-3)`（默认 `wd=0.01`）。学习者 [02_mlp_mnist_pipeline.ipynb](../../labs/02_mlp_mnist_pipeline.ipynb) 把 `images, labels` 改名为 `x, y`，且有 3 处 `return` 后不可达 `raise`；当前扫描 `Lab 02 = 6/6`。 | 6000、64、`6/6` 属实。 | 6000/64 末批 48、学习者 `x, y` 改名、6/6 进度均属实。 |
 | **Lab 03 形状链与进度** | `8000` 训练 / `1000` 验证、64 批（125 整批）、6 轮；`ColorJitter(0.2, 0.2)` + 三通道 CIFAR-10 `Normalize`；`[B,3,32,32] → stage1 [B,32,16,16] → stage2 [B,64,8,8] → stage3 [B,128,4,4] → pool [B,128,1,1] → head [B,10]`；`AdamW(lr=1e-3, wd=1e-4)`；Cell 7 训练与验证为**内联循环**且验证不计算 `val_loss`。`labs/03` Cell 2 的 `train_tf/eval_tf` **由仓库提供（`ready`，无 TODO）**，首个 TODO 在 Cell 4 `MiniCIFARCNN`。 | **多处不精确**：称 Lab 03 仅改 transforms/模型/数据集「其余不变」，且第 231 行误把 `Normalize 0.5` 列为共享超参（实际改了三通道 Normalize、`wd=1e-4`、6 轮、8000 样本、内联循环）。 | 形状链、8000/1000、6 轮、内联循环均属实；**但文案有小误**：第 7 行写「接着写 Lab 03 的图像变换，点一次直达 `train_tf`」，实际 `train_tf` 已由仓库写好，并无 TODO。 |
-| **V1 代码规模** | [scripts/train.py](file:///E:/AI-Worktrees/musedash-cv-journey/viz-v4/scripts/train.py)（419 行）+ `solutions/` 4 个模块（合计 379 行）共 ~800 行；默认配置 `configs/v1_train.yaml` 为 `simple_cnn`, `image_size=64`, `batch_size=64`, `epochs=30`, `power=0.5`, `grad_clip_norm=1.0`。 | **不可行假设**：要求 V1 单脚本 ≤ 90 行且行宽 ≤ 72，无法完整容纳 Dataset + 权重 + 增强 + CNN + AMP/裁剪 + 指标 + 断点，且与学习者要填的 4 个 `src/` 文件脱节。 | 准确描述了 `mods` 跨文件结构、二元组/三元组差异、CPU 无 AMP 路径与断点逻辑；但直接暴露 419 行全文件易显杂乱，需限定默认视野与讲解范围。 |
-| **实机控制器回放** | [prober.py:657-700](file:///E:/AI-Worktrees/musedash-cv-journey/viz-v4/src/viz/prober.py#L657-L700) 跑真实 `V1RuleController` 7 帧（0–96 ms）：0ms 上轨 tap、16ms 下轨 press、32ms hold 维持无动作、48ms 第 1 帧宽容无动作、64ms release、80ms 躲上轨 gear 对侧 tap、96ms 锁存无动作。 | 实机胶囊写得较简略（仅一句描述，未区分未训练模型与预设控制器序列）。 | 准确指出模型未训练与预设序列的区别，避免误导。 |
+| **V1 代码规模** | [scripts/train.py](../../scripts/train.py)（419 行）+ `solutions/` 4 个模块（合计 379 行）共 ~800 行；默认配置 `configs/v1_train.yaml` 为 `simple_cnn`, `image_size=64`, `batch_size=64`, `epochs=30`, `power=0.5`, `grad_clip_norm=1.0`。 | **不可行假设**：要求 V1 单脚本 ≤ 90 行且行宽 ≤ 72，无法完整容纳 Dataset + 权重 + 增强 + CNN + AMP/裁剪 + 指标 + 断点，且与学习者要填的 4 个 `src/` 文件脱节。 | 准确描述了 `mods` 跨文件结构、二元组/三元组差异、CPU 无 AMP 路径与断点逻辑；但直接暴露 419 行全文件易显杂乱，需限定默认视野与讲解范围。 |
+| **实机控制器回放** | [prober.py:657-700](../../src/viz/prober.py#L657-L700) 跑真实 `V1RuleController` 7 帧（0–96 ms）：0ms 上轨 tap、16ms 下轨 press、32ms hold 维持无动作、48ms 第 1 帧宽容无动作、64ms release、80ms 躲上轨 gear 对侧 tap、96ms 锁存无动作。 | 实机胶囊写得较简略（仅一句描述，未区分未训练模型与预设控制器序列）。 | 准确指出模型未训练与预设序列的区别，避免误导。 |
 | **现有测试基线** | `pytest tests/test_viz.py` 当前 `23 passed, 38 subtests passed`（含 12 探针、扫描器、安全边界、追踪测试）。 | 提出文案字数预算与禁词 grep 测试（极佳）；但遗漏 `revision` 过期保护与 AST 字节/UTF-16 列转换。 | 安全、数值、AST 边界测试极全；但遗漏了防拥挤字数预算测试与 AI 元注释禁词检查。 |
 
 ### 0.2 重大发现（遗漏、过度设计、违反简报约束项）
