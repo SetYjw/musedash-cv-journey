@@ -92,7 +92,7 @@ export function mountCapsuleLayout(host, { probe, codeData, actions }) {
   // Highlight permute line in left code pane
   if (codeData?.text && actions?.setHighlightLines) {
     const lines = codeData.text.split(/\r?\n/);
-    const idx = lines.findIndex((l) => l.includes("permute"));
+    const idx = lines.findIndex((l) => l.split("#")[0].includes("permute"));
     if (idx >= 0) actions.setHighlightLines([idx + 1]);
   }
 

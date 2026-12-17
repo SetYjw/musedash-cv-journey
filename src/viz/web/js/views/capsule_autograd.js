@@ -11,7 +11,8 @@ function findLines(codeText, patterns) {
   const lines = codeText.split(/\r?\n/);
   const out = [];
   lines.forEach((line, idx) => {
-    if (patterns.some((p) => line.includes(p))) {
+    const code = line.split("#")[0]; // 只匹配代码，不被注释里的同名文字带偏
+    if (patterns.some((p) => code.includes(p))) {
       out.push(idx + 1);
     }
   });
@@ -454,9 +455,9 @@ function mountAccumulateFrame(host, values, codeData, actions) {
         `先执行 demo.grad.zero_() 清零\n` +
         `再反传一次：demo.grad = ${withClear.toFixed(1)}（demo 本身仍为 ${demoVal.toFixed(1)}）`;
       if (actions?.setHighlightLines && codeData?.text) {
-        const lines = codeData.text.split(/\r?\n/);
-        const idx = lines.findIndex((l) => l.includes("zero_()"));
-        if (idx >= 0) actions.setHighlightLines([idx + 1, idx + 2]);
+        const zero = findLines(codeData.text, ["demo.grad.zero_()"]);
+        const back = findLines(codeData.text, ["(3 * demo).backward()"]);
+        if (zero.length && back.length > 2) actions.setHighlightLines([zero[0], back[2]]);
       }
     } else {
       bigEq.textContent = `${first} + ${added} = ${noClear}`;
@@ -464,9 +465,9 @@ function mountAccumulateFrame(host, values, codeData, actions) {
         `第 1 次反传后 demo.grad = ${first.toFixed(1)}\n` +
         `没清零直接再反传：demo.grad = ${noClear.toFixed(1)}（demo 本身仍为 ${demoVal.toFixed(1)}）`;
       if (actions?.setHighlightLines && codeData?.text) {
-        const lines = codeData.text.split(/\r?\n/);
-        const idx = lines.findIndex((l) => l.includes("又加了"));
-        if (idx >= 0) actions.setHighlightLines([idx, idx + 1]);
+        const back = findLines(codeData.text, ["(3 * demo).backward()"]);
+        const show = findLines(codeData.text, ["print(demo.grad)"]);
+        if (back.length > 1 && show.length > 1) actions.setHighlightLines([back[1], show[1]]);
       }
     }
   }

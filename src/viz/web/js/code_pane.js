@@ -12,7 +12,51 @@ const PY_KEYWORDS = new Set([
   "raise", "lambda", "assert", "del", "global", "nonlocal",
 ]);
 
-function appendPlainTokens(parent, text, state) {
+// 胶囊里的代码没有讲解卡：按代码结构推断类别，配色与主页面一致。
+const PY_BUILTINS = new Set([
+  "print", "range", "len", "float", "int", "str", "list", "dict", "tuple",
+  "super", "self", "zip", "enumerate", "min", "max", "sum", "abs",
+]);
+
+export function buildHeuristics(text) {
+  const names = new Set();
+  const params = new Set();
+  const modules = new Set();
+  for (const raw of (text || "").split(/\r?\n/)) {
+    const line = raw.split("#")[0];
+    let m = /^\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*[-+*/]?=(?!=)/.exec(line);
+    if (m) m[1].split(",").forEach((n) => names.add(n.trim()));
+    m = /^\s*for\s+(.+?)\s+in\s/.exec(line);
+    if (m) m[1].split(",").forEach((n) => names.add(n.trim()));
+    m = /^\s*def\s+\w+\s*\((.*)\)/.exec(line);
+    if (m) {
+      m[1].split(",").forEach((p) => {
+        const n = p.split(/[:=]/)[0].replace("*", "").trim();
+        if (n && n !== "self") params.add(n);
+      });
+    }
+    m = /^\s*import\s+([\w.]+)(?:\s+as\s+(\w+))?/.exec(line);
+    if (m) modules.add(m[2] || m[1].split(".")[0]);
+    m = /^\s*from\s+[\w.]+\s+import\s+(.+)/.exec(line);
+    if (m) m[1].split(",").forEach((n) => modules.add(n.trim().split(/\s+as\s+/).pop()));
+  }
+  return { names, params, modules };
+}
+
+function classifyWord(word, text, start, end, hl) {
+  if (PY_BUILTINS.has(word)) return null;
+  const before = text.slice(0, start);
+  const rest = text.slice(end);
+  const isAttr = /\.\s*$/.test(before);
+  if (/^\s*\(/.test(rest)) return "k-function";
+  if (/^\s*=(?!=)/.test(rest) && /[(,]\s*$/.test(before)) return "k-param";
+  if (!isAttr && (hl.modules.has(word) || /^[A-Z]/.test(word))) return "k-class";
+  if (!isAttr && hl.params.has(word)) return "k-param";
+  if (isAttr || hl.names.has(word)) return "k-value";
+  return null;
+}
+
+function appendPlainTokens(parent, text, state, hl = null) {
   let i = 0;
   const n = text.length;
   while (i < n) {
@@ -86,7 +130,15 @@ function appendPlainTokens(parent, text, state) {
         span.textContent = word;
         parent.appendChild(span);
       } else {
-        parent.appendChild(document.createTextNode(word));
+        const cls = hl ? classifyWord(word, text, start, i, hl) : null;
+        if (cls) {
+          const span = document.createElement("span");
+          span.className = cls;
+          span.textContent = word;
+          parent.appendChild(span);
+        } else {
+          parent.appendChild(document.createTextNode(word));
+        }
       }
       continue;
     }
@@ -118,9 +170,9 @@ function appendPlainTokens(parent, text, state) {
   }
 }
 
-function renderCodeLineContent(srcSpan, lineText, spans, selectedSymbol, actions, lineNo, kindOf) {
+function renderCodeLineContent(srcSpan, lineText, spans, selectedSymbol, actions, lineNo, kindOf, hl) {
   if (!spans || spans.length === 0) {
-    appendPlainTokens(srcSpan, lineText, { inComment: false });
+    appendPlainTokens(srcSpan, lineText, { inComment: false }, hl);
     return;
   }
 
@@ -546,6 +598,7 @@ export function createCodePane(host, store, actions) {
         }
       }
 
+      const heur = capsule ? buildHeuristics(codeData.text) : null;
       lines.forEach((rawLine, idx) => {
         const lineNo = idx + 1;
         const displayNo = startLine + idx;
@@ -627,7 +680,8 @@ export function createCodePane(host, store, actions) {
             state.selectedSymbol,
             actions,
             lineNo,
-            (id) => stage?.symbols?.[id]?.kind
+            (id) => stage?.symbols?.[id]?.kind,
+            heur
           );
         }
 
@@ -663,8 +717,8 @@ export function createCodePane(host, store, actions) {
 
     frag.appendChild(scroller);
 
-    // 颜色图例：只给有讲解的名字上色，按类别区分
-    if (!capsule && codeData?.text) {
+    // 颜色图例：按类别区分名字
+    if (codeData?.text) {
       const legend = document.createElement("div");
       legend.className = "code-legend";
       for (const [cls, label] of [
